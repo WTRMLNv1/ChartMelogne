@@ -106,6 +106,10 @@ pub struct ChartAppState {
     pub up_color: [f32; 4],
     pub down_color: [f32; 4],
     pub chart_dirty: bool,
+    pub prev_y_min: f64,
+    pub prev_y_max: f64,
+    pub prev_phys_h: u32,
+    pub prev_grid_y: Vec<f32>,
 }
 
 /// Macro that connects full chart interaction (panning, wheel zoom, tick generation,
@@ -225,6 +229,10 @@ macro_rules! attach_chart_controller {
             up_color: config.up_color,
             down_color: config.down_color,
             chart_dirty: true,
+            prev_y_min: f64::NAN,
+            prev_y_max: f64::NAN,
+            prev_phys_h: 0,
+            prev_grid_y: Vec::new(),
         }));
 
         let renderer_slot: Rc<RefCell<Option<ChartRenderer>>> = Rc::new(RefCell::new(None));
@@ -749,6 +757,10 @@ macro_rules! attach_chart_controller {
                                 background_color,
                                 up_color,
                                 down_color,
+                                ref mut prev_y_min,
+                                ref mut prev_y_max,
+                                ref mut prev_phys_h,
+                                ref mut prev_grid_y,
                                 ..
                             } = *st;
 
@@ -790,22 +802,35 @@ macro_rules! attach_chart_controller {
 
                             // 1 & 2. Generate Ticks and Grid (if show_axes and should_render)
                             if show_axes && should_render {
-                                let mut price_ticks = Vec::new();
-                                generate_price_ticks_into(y_min, y_max, phys_h as f64, &PriceTickOptions::default(), &mut price_ticks);
-                                let mut ui_price_ticks = Vec::with_capacity(price_ticks.len());
-                                grid_y.reserve(price_ticks.len());
+                                let price_scale_changed = (y_min - *prev_y_min).abs() > 1e-6
+                                    || (y_max - *prev_y_max).abs() > 1e-6
+                                    || phys_h != *prev_phys_h;
 
-                                for tick in &price_ticks {
-                                    let y_phys = (phys_h as f64) - (tick.price - y_min) * y_scale;
-                                    if y_phys >= 0.0 && y_phys <= (phys_h as f64) {
-                                        grid_y.push(y_phys as f32);
-                                        let y_logical = (y_phys / (dpr as f64)) as f32;
-                                        ui_price_ticks.push(PriceTickUi {
-                                            y_px: y_logical,
-                                            label: tick.label.clone().into(),
-                                        });
+                                if price_scale_changed {
+                                    let mut price_ticks = Vec::new();
+                                    generate_price_ticks_into(y_min, y_max, phys_h as f64, &PriceTickOptions::default(), &mut price_ticks);
+                                    let mut ui_price_ticks = Vec::with_capacity(price_ticks.len());
+                                    prev_grid_y.clear();
+                                    prev_grid_y.reserve(price_ticks.len());
+
+                                    for tick in &price_ticks {
+                                        let y_phys = (phys_h as f64) - (tick.price - y_min) * y_scale;
+                                        if y_phys >= 0.0 && y_phys <= (phys_h as f64) {
+                                            prev_grid_y.push(y_phys as f32);
+                                            let y_logical = (y_phys / (dpr as f64)) as f32;
+                                            ui_price_ticks.push(PriceTickUi {
+                                                y_px: y_logical,
+                                                label: tick.label.clone().into(),
+                                            });
+                                        }
                                     }
+
+                                    ui.set_price_ticks(ModelRc::new(VecModel::from(ui_price_ticks)));
+                                    *prev_y_min = y_min;
+                                    *prev_y_max = y_max;
+                                    *prev_phys_h = phys_h;
                                 }
+                                grid_y.extend_from_slice(prev_grid_y);
 
                                 let time_ticks = time_axis.generate_ticks(
                                     &store.time,
@@ -831,7 +856,6 @@ macro_rules! attach_chart_controller {
                                     }
                                 }
 
-                                ui.set_price_ticks(ModelRc::new(VecModel::from(ui_price_ticks)));
                                 ui.set_time_ticks(ModelRc::new(VecModel::from(ui_time_ticks)));
                             }
 

@@ -32,7 +32,7 @@ OPTIONS:
     --show-volume, --volume           Show volume histogram (default)
     --no-volume, --hide-volume        Hide volume histogram
 
-    --show-indicators, --indicators   Enable indicator display (default: false)
+    --show-indicators, --indicators   Enable indicator display (default)
     --no-indicators                   Disable indicator display
 
     --bg, --bg-color <HEX>            Set chart background color (e.g. '#131722', '#000000')
@@ -184,7 +184,7 @@ fn parse_args_iter<I: IntoIterator<Item = String>>(iter: I) -> (ChartAppConfig, 
             }
             arg if arg.starts_with("--show-indicators=") => {
                 let val = arg.trim_start_matches("--show-indicators=");
-                config.show_indicators = val.parse().unwrap_or(false);
+                config.show_indicators = val.parse().unwrap_or(true);
             }
             "--bg" | "--bg-color" | "--background" | "--background-color" => {
                 if i + 1 < args.len() {
