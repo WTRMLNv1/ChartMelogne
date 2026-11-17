@@ -1292,67 +1292,69 @@ impl ChartRenderer {
 
         // --- GRID PASS SETUP ---
         let mut grid_vertex_count = 0usize;
-        if let Some(grid_col) = view.grid_color {
-            self.grid_vertices.clear();
-            let pw = self.plot_width as f32;
-            let ph = self.plot_height as f32;
+        if view.show_axes {
+            if let Some(grid_col) = view.grid_color {
+                self.grid_vertices.clear();
+                let pw = self.plot_width as f32;
+                let ph = self.plot_height as f32;
 
-            // Horizontal lines
-            for &y in &view.horizontal_grid_y {
-                let y0 = (y - 0.5).floor();
-                let y1 = y0 + 1.0;
-                self.grid_vertices.extend_from_slice(&[
-                    [0.0, y0],
-                    [pw, y0],
-                    [pw, y1],
-                    [0.0, y0],
-                    [pw, y1],
-                    [0.0, y1],
-                ]);
-            }
-
-            // Vertical lines
-            for &x in &view.vertical_grid_x {
-                let x0 = (x - 0.5).floor();
-                let x1 = x0 + 1.0;
-                self.grid_vertices.extend_from_slice(&[
-                    [x0, 0.0],
-                    [x1, 0.0],
-                    [x1, ph],
-                    [x0, 0.0],
-                    [x1, ph],
-                    [x0, ph],
-                ]);
-            }
-
-            grid_vertex_count = self.grid_vertices.len();
-            if grid_vertex_count > 0 {
-                if grid_vertex_count > self.grid_vertex_capacity {
-                    let new_cap = grid_vertex_count.next_power_of_two();
-                    self.grid_vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("Grid Vertex Buffer (Expanded)"),
-                        size: (new_cap * 8) as u64,
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    });
-                    self.grid_vertex_capacity = new_cap;
+                // Horizontal lines
+                for &y in &view.horizontal_grid_y {
+                    let y0 = (y - 0.5).floor();
+                    let y1 = y0 + 1.0;
+                    self.grid_vertices.extend_from_slice(&[
+                        [0.0, y0],
+                        [pw, y0],
+                        [pw, y1],
+                        [0.0, y0],
+                        [pw, y1],
+                        [0.0, y1],
+                    ]);
                 }
-                self.queue.write_buffer(
-                    &self.grid_vertex_buffer,
-                    0,
-                    bytemuck::cast_slice(&self.grid_vertices),
-                );
 
-                let grid_uniforms = GridUniforms {
-                    viewport_px: [pw, ph],
-                    _padding: [0.0, 0.0],
-                    color: grid_col,
-                };
-                self.queue.write_buffer(
-                    &self.grid_uniform_buffer,
-                    0,
-                    bytemuck::bytes_of(&grid_uniforms),
-                );
+                // Vertical lines
+                for &x in &view.vertical_grid_x {
+                    let x0 = (x - 0.5).floor();
+                    let x1 = x0 + 1.0;
+                    self.grid_vertices.extend_from_slice(&[
+                        [x0, 0.0],
+                        [x1, 0.0],
+                        [x1, ph],
+                        [x0, 0.0],
+                        [x1, ph],
+                        [x0, ph],
+                    ]);
+                }
+
+                grid_vertex_count = self.grid_vertices.len();
+                if grid_vertex_count > 0 {
+                    if grid_vertex_count > self.grid_vertex_capacity {
+                        let new_cap = grid_vertex_count.next_power_of_two();
+                        self.grid_vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("Grid Vertex Buffer (Expanded)"),
+                            size: (new_cap * 8) as u64,
+                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        });
+                        self.grid_vertex_capacity = new_cap;
+                    }
+                    self.queue.write_buffer(
+                        &self.grid_vertex_buffer,
+                        0,
+                        bytemuck::cast_slice(&self.grid_vertices),
+                    );
+
+                    let grid_uniforms = GridUniforms {
+                        viewport_px: [pw, ph],
+                        _padding: [0.0, 0.0],
+                        color: grid_col,
+                    };
+                    self.queue.write_buffer(
+                        &self.grid_uniform_buffer,
+                        0,
+                        bytemuck::bytes_of(&grid_uniforms),
+                    );
+                }
             }
         }
 
@@ -1631,7 +1633,8 @@ impl ChartRenderer {
             }
 
             // 5. Draw Host Indicators
-            if view.show_indicators {
+            if view.show_indicators && !self.indicators.is_empty() {
+                rpass.set_pipeline(&self.indicator_pipeline);
                 for ind in &self.indicators {
                     let seg_count = if ind.count >= 2 { ind.count - 1 } else { 0 };
                     let last_seg = ((view.from_index + bars_visible + 2.0).ceil() as isize)
@@ -1639,7 +1642,6 @@ impl ChartRenderer {
                         .max(0) as u32;
 
                     if seg_count > 0 && first <= last_seg && (first as usize) < seg_count {
-                        rpass.set_pipeline(&self.indicator_pipeline);
                         rpass.set_bind_group(0, &ind.bind_group, &[]);
                         rpass.set_vertex_buffer(0, ind.buffer.slice(..));
                         rpass.set_vertex_buffer(1, ind.buffer.slice(4..));
