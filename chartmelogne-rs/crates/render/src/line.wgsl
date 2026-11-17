@@ -30,6 +30,13 @@ fn vs_main(
 ) -> VertexOutput {
     var out: VertexOutput;
 
+    // Discard missing / NaN segments
+    if (curr.w != curr.w || next.w != next.w) {
+        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.color = vec4<f32>(0.0);
+        return out;
+    }
+
     let bar_idx = f32(instance_index);
     let x0 = (bar_idx + 0.5 - u.from_index) * u.px_per_bar;
     let y0 = (curr.w - u.y_offset) * u.y_scale;
@@ -60,7 +67,7 @@ fn vs_main(
         // Line segment quad with normal expansion
         let delta = p1 - p0;
         let len = length(delta);
-        let dir = select(vec2<f32>(1.0, 0.0), delta / len, len > 0.0001);
+        let dir = select(vec2<f32>(1.0, 0.0), delta / max(len, 0.0001), len > 0.0001);
         let norm = vec2<f32>(-dir.y, dir.x);
         let hw = max(1.0, u.line_width * u.dpr * 0.5);
 

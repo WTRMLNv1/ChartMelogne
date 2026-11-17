@@ -37,8 +37,8 @@ fn vs_marker(
         return out;
     }
 
-    // Anchor position in pixel coordinates (exact candle low or high)
-    let anchor_x = (bar_idx + 0.5 - u.from_index) * u.px_per_bar;
+    // Anchor position in pixel coordinates (exact candle low or high snapped to pixel center)
+    let anchor_x = floor((bar_idx + 0.5 - u.from_index) * u.px_per_bar) + 0.5;
     let anchor_y = (y_rel - u.y_offset) * u.y_scale;
 
     // Triangle sizing

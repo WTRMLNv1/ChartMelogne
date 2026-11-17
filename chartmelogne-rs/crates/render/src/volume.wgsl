@@ -35,6 +35,13 @@ fn vs_volume(
 ) -> VertexOutput {
     var out: VertexOutput;
 
+    // Discard missing / NaN volume bars
+    if (instance.data.x != instance.data.x) {
+        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.color = vec4<f32>(0.0);
+        return out;
+    }
+
     let bar_index = f32(instance_index);
     var center_x = (bar_index + 0.5 - u.from_index) * u.px_per_bar;
     center_x = floor(center_x) + 0.5;
@@ -42,7 +49,7 @@ fn vs_volume(
     let cur_x = center_x + in.position.x * u.bar_width;
 
     let norm_vol = clamp(instance.data.x / max(u.max_volume, 1.0), 0.0, 1.0);
-    let bar_height = max(1.0, norm_vol * u.max_h);
+    let bar_height = select(0.0, max(1.0, norm_vol * u.max_h), instance.data.x > 0.0);
 
     let cur_y = in.position.y * bar_height;
 

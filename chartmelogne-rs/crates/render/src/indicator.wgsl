@@ -44,7 +44,7 @@ fn vs_indicator(
     // Quad line expansion along normal
     let delta = p1 - p0;
     let len = length(delta);
-    let dir = select(vec2<f32>(1.0, 0.0), delta / len, len > 0.0001);
+    let dir = select(vec2<f32>(1.0, 0.0), delta / max(len, 0.0001), len > 0.0001);
     let norm = vec2<f32>(-dir.y, dir.x);
     let hw = max(1.0, u.line_width * u.dpr * 0.5);
 

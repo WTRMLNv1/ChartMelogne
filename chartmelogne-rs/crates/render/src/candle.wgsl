@@ -57,6 +57,13 @@ fn vs_main(
     let l = instance.ohlc.z;
     let c = instance.ohlc.w;
 
+    // Discard missing / NaN candles
+    if (o != o || h != h || l != l || c != c) {
+        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.color = vec4<f32>(0.0);
+        return out;
+    }
+
     // Wick y range
     let y_low = (l - u.y_offset) * u.y_scale;
     let y_high = (h - u.y_offset) * u.y_scale;
