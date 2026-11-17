@@ -371,11 +371,11 @@ impl TimeAxis {
                 let mut i = start_idx;
 
                 while i <= end_idx {
-                    let mut is_day_start = false;
-                    if next_day_start_idx < d_count && (active_starts[next_day_start_idx] as usize) <= i {
-                        if (active_starts[next_day_start_idx] as usize) >= start_idx {
-                            is_day_start = true;
-                        }
+                    while next_day_start_idx < d_count && (active_starts[next_day_start_idx] as usize) < i {
+                        next_day_start_idx += 1;
+                    }
+                    let is_day_start = next_day_start_idx < d_count && (active_starts[next_day_start_idx] as usize) == i;
+                    if is_day_start {
                         next_day_start_idx += 1;
                     }
 

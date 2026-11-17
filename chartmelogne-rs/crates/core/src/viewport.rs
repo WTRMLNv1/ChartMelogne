@@ -114,32 +114,46 @@ impl Viewport {
     }
 
     pub fn pan_by_pixels(&mut self, delta_screen_px: f64) {
-        let delta_bars = -delta_screen_px / self.px_per_bar();
-        self.from_index += delta_bars;
-        self.clamp();
+        let ppb = self.px_per_bar();
+        if ppb > 0.0 && delta_screen_px.is_finite() {
+            let delta_bars = -delta_screen_px / ppb;
+            self.from_index += delta_bars;
+            self.clamp();
+        }
     }
 
     pub fn pan_y_by_pixels(&mut self, delta_screen_py: f64) {
-        let delta_price = delta_screen_py / self.y_scale();
-        self.y_min += delta_price;
-        self.y_max += delta_price;
-        self.target_y_min = self.y_min;
-        self.target_y_max = self.y_max;
+        let ys = self.y_scale();
+        if ys > 0.0 && delta_screen_py.is_finite() {
+            let delta_price = delta_screen_py / ys;
+            self.y_min += delta_price;
+            self.y_max += delta_price;
+            self.target_y_min = self.y_min;
+            self.target_y_max = self.y_max;
+        }
     }
 
     pub fn zoom_at(&mut self, cursor_screen_px: f64, zoom_factor: f64) {
+        if !zoom_factor.is_finite() || zoom_factor <= 0.0 || !cursor_screen_px.is_finite() {
+            return;
+        }
         let anchor_bar = self.screen_px_to_bar_index(cursor_screen_px);
         let new_bars_visible = self.bars_visible * zoom_factor;
 
         self.bars_visible = self.clamp_bars_visible(new_bars_visible);
         let new_px_per_bar = self.width_px / self.bars_visible;
-        self.from_index = anchor_bar - cursor_screen_px / new_px_per_bar;
-        self.clamp();
+        if new_px_per_bar > 0.0 {
+            self.from_index = anchor_bar - cursor_screen_px / new_px_per_bar;
+            self.clamp();
+        }
     }
 
     pub fn zoom_y_at(&mut self, cursor_screen_py: f64, zoom_factor: f64) {
+        if !zoom_factor.is_finite() || zoom_factor <= 0.0 || !cursor_screen_py.is_finite() || self.height_px <= 0.0 {
+            return;
+        }
         let bottom_py = (self.height_px - cursor_screen_py).max(0.0);
-        let anchor_price = self.y_min + bottom_py / self.y_scale();
+        let anchor_price = self.y_min + bottom_py / self.y_scale().max(1e-12);
         let span = self.y_max - self.y_min;
         let new_span = (span * zoom_factor).max(0.0001);
 
@@ -151,6 +165,9 @@ impl Viewport {
     }
 
     pub fn set_visible_range(&mut self, from_index: f64, to_index: f64) {
+        if !from_index.is_finite() || !to_index.is_finite() {
+            return;
+        }
         let span = self.min_bars_visible.max(to_index - from_index);
         self.bars_visible = span;
         self.from_index = from_index;
@@ -158,7 +175,7 @@ impl Viewport {
     }
 
     pub fn update_auto_y(&mut self, raw_min: f64, raw_max: f64, immediate: bool) {
-        if self.y_mode != ViewportMode::Auto {
+        if self.y_mode != ViewportMode::Auto || !raw_min.is_finite() || !raw_max.is_finite() {
             return;
         }
 
@@ -211,6 +228,9 @@ impl Viewport {
     }
 
     fn clamp_bars_visible(&self, bars: f64) -> f64 {
+        if !bars.is_finite() {
+            return self.min_bars_visible;
+        }
         let max_bars = self.min_bars_visible.max(if self.total_bars > 0 {
             (self.total_bars * 2) as f64
         } else {

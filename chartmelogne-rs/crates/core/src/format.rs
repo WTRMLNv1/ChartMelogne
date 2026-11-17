@@ -83,7 +83,7 @@ pub fn to_fixed(val: f64, decimals: usize) -> String {
 
     let n_str = n.to_string();
     let mut result = String::with_capacity(n_str.len() + decimals + 2);
-    if is_negative {
+    if is_negative && n != 0 {
         result.push('-');
     }
 
@@ -134,6 +134,8 @@ mod tests {
         assert_eq!(to_fixed(0.5, 0), "1");
         assert_eq!(to_fixed(1.5, 0), "2");
         assert_eq!(to_fixed(2.675, 2), "2.67");
+        assert_eq!(to_fixed(-0.0001, 2), "0.00");
+        assert_eq!(to_fixed(-1.25, 2), "-1.25");
     }
 
     #[test]

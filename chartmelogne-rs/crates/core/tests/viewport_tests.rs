@@ -74,3 +74,30 @@ fn test_update_auto_y_applies_padding_ratio() {
     assert_eq!(vp.y_min, 100.0 - expected_pad);
     assert_eq!(vp.y_max, 200.0 + expected_pad);
 }
+
+#[test]
+fn test_viewport_nan_and_zero_size_safety() {
+    let mut vp = Viewport::new(ViewportOptions::default());
+    vp.set_size(0.0, 0.0, 1.0);
+    // Pan and zoom at zero width/height must not panic or NaN
+    vp.pan_by_pixels(100.0);
+    vp.pan_y_by_pixels(100.0);
+    vp.zoom_at(0.0, 1.2);
+    vp.zoom_y_at(0.0, 1.2);
+
+    // Zooming with NaN factor must not panic or poison state
+    vp.set_size(800.0, 600.0, 1.0);
+    vp.zoom_at(400.0, f64::NAN);
+    vp.zoom_y_at(300.0, f64::NAN);
+    assert!(vp.bars_visible.is_finite());
+    assert!(vp.from_index.is_finite());
+    assert!(vp.y_min.is_finite());
+    assert!(vp.y_max.is_finite());
+
+    // Auto Y with NaN must not poison y_min/y_max
+    let old_min = vp.y_min;
+    let old_max = vp.y_max;
+    vp.update_auto_y(f64::NAN, 100.0, false);
+    assert_eq!(vp.y_min, old_min);
+    assert_eq!(vp.y_max, old_max);
+}
