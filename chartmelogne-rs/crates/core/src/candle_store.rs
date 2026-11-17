@@ -270,57 +270,60 @@ impl CandleStore {
     /// Multiple triangles on the same candle are stacked with incrementing stack_index.
     pub fn get_markers_gpu_instances(&self) -> Vec<MarkerGpuInstance> {
         let base = self.base_price;
-        let mut up_counts = std::collections::HashMap::<usize, usize>::new();
-        let mut down_counts = std::collections::HashMap::<usize, usize>::new();
+        let mut instances = Vec::with_capacity(self.markers.len());
 
-        self.markers
-            .iter()
-            .map(|m| {
-                let bar_idx = self.resolve_marker_bar_index(m);
-                let valid_idx = if self.count > 0 {
-                    bar_idx.min(self.count - 1)
-                } else {
-                    0
-                };
+        for m in &self.markers {
+            let bar_idx = self.resolve_marker_bar_index(m);
+            let valid_idx = if self.count > 0 {
+                bar_idx.min(self.count - 1)
+            } else {
+                0
+            };
 
-                let (y_rel, dir_f32, stack_f32) = match m.direction {
-                    MarkerDirection::Up => {
-                        let stack = up_counts.entry(valid_idx).or_insert(0);
-                        let s = *stack as f32;
-                        *stack += 1;
-                        let low = if self.count > 0 {
-                            self.get_low(valid_idx)
-                        } else {
-                            m.price.unwrap_or(0.0)
-                        };
-                        ((low - base) as f32, 0.0, s)
-                    }
-                    MarkerDirection::Down => {
-                        let stack = down_counts.entry(valid_idx).or_insert(0);
-                        let s = *stack as f32;
-                        *stack += 1;
-                        let high = if self.count > 0 {
-                            self.get_high(valid_idx)
-                        } else {
-                            m.price.unwrap_or(0.0)
-                        };
-                        ((high - base) as f32, 1.0, s)
-                    }
-                };
+            let dir_f32 = match m.direction {
+                MarkerDirection::Up => 0.0,
+                MarkerDirection::Down => 1.0,
+            };
 
-                MarkerGpuInstance {
-                    x: valid_idx as f32,
-                    y_rel,
-                    dir: dir_f32,
-                    size: m.size,
-                    stack_index: stack_f32,
-                    _pad0: 0.0,
-                    _pad1: 0.0,
-                    _pad2: 0.0,
-                    color: m.effective_color(),
+            // Count preceding markers at the same candle with the same direction without heap allocations
+            let stack_count = instances
+                .iter()
+                .filter(|inst: &&MarkerGpuInstance| inst.x as usize == valid_idx && inst.dir == dir_f32)
+                .count();
+
+            let y_rel = match m.direction {
+                MarkerDirection::Up => {
+                    let low = if self.count > 0 {
+                        self.get_low(valid_idx)
+                    } else {
+                        m.price.unwrap_or(0.0)
+                    };
+                    (low - base) as f32
                 }
-            })
-            .collect()
+                MarkerDirection::Down => {
+                    let high = if self.count > 0 {
+                        self.get_high(valid_idx)
+                    } else {
+                        m.price.unwrap_or(0.0)
+                    };
+                    (high - base) as f32
+                }
+            };
+
+            instances.push(MarkerGpuInstance {
+                x: valid_idx as f32,
+                y_rel,
+                dir: dir_f32,
+                size: m.size,
+                stack_index: stack_count as f32,
+                _pad0: 0.0,
+                _pad1: 0.0,
+                _pad2: 0.0,
+                color: m.effective_color(),
+            });
+        }
+
+        instances
     }
 
     pub fn get_bar(&self, i: usize) -> Bar {

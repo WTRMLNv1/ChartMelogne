@@ -107,19 +107,25 @@ pub fn to_fixed(val: f64, decimals: usize) -> String {
 
 /// Formats a volume integer with comma grouping (e.g. 1,234,567).
 pub fn format_volume(volume: u32) -> String {
-    let s = volume.to_string();
-    let len = s.len();
-    if len <= 3 {
-        return s;
+    if volume < 1000 {
+        return volume.to_string();
     }
-    let mut out = String::with_capacity(len + len / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
-            out.push(',');
+    let mut buf = [0u8; 16];
+    let mut n = volume;
+    let mut pos = 16;
+    let mut digit_count = 0;
+    while n > 0 {
+        if digit_count > 0 && digit_count % 3 == 0 {
+            pos -= 1;
+            buf[pos] = b',';
         }
-        out.push(ch);
+        pos -= 1;
+        buf[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        digit_count += 1;
     }
-    out
+    // SAFETY: buf[pos..16] consists solely of ASCII digits and commas
+    unsafe { std::str::from_utf8_unchecked(&buf[pos..16]) }.to_string()
 }
 
 #[cfg(test)]
