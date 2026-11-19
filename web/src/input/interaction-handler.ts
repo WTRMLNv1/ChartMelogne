@@ -1,9 +1,13 @@
 export interface InteractionCallbacks {
   onPan: (deltaScreenPx: number) => void;
+  onPanY?: (deltaScreenPy: number) => void;
   onZoom: (cursorScreenPx: number, zoomFactor: number) => void;
+  onZoomY?: (cursorScreenPy: number, zoomFactor: number) => void;
   onPointerMove?: (screenX: number, screenY: number) => void;
   onPointerLeave?: () => void;
   onClick?: (screenX: number, screenY: number) => void;
+  allowPan?: () => boolean;
+  allowZoom?: () => boolean;
 }
 
 export class InteractionHandler {
@@ -80,7 +84,7 @@ export class InteractionHandler {
       if (this.activeTouchPointers.size === 2) {
         const [p1, p2] = Array.from(this.activeTouchPointers.values());
         const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-        if (this.initialPinchDist > 0 && dist > 0) {
+        if (this.initialPinchDist > 0 && dist > 0 && this.callbacks.allowZoom?.() !== false) {
           const midX = ((p1.x + p2.x) * 0.5 - rect.left) * dpr;
           const factor = this.initialPinchDist / dist;
           this.callbacks.onZoom(midX, factor);
@@ -90,11 +94,21 @@ export class InteractionHandler {
       }
     }
 
-    if (this.isDragging) {
+    if (this.isDragging && this.callbacks.allowPan?.() !== false) {
       const deltaCssX = e.clientX - this.lastPointerX;
+      const deltaCssY = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      this.callbacks.onPan(deltaCssX * dpr);
+
+      if (deltaCssX !== 0) {
+        this.callbacks.onPan(deltaCssX * dpr);
+      }
+      if (deltaCssY !== 0 && this.callbacks.onPanY) {
+        this.callbacks.onPanY(deltaCssY * dpr);
+      }
+    } else if (this.isDragging) {
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
     }
 
     this.callbacks.onPointerMove?.(screenX, screenY);
@@ -125,18 +139,27 @@ export class InteractionHandler {
     const dpr = this.getDpr();
     const rect = this.element.getBoundingClientRect();
     const cursorScreenPx = (e.clientX - rect.left) * dpr;
+    const cursorScreenPy = (rect.bottom - e.clientY) * dpr;
 
     // Shift key or horizontal wheel gesture: horizontal pan
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      const delta = (e.shiftKey ? e.deltaY : e.deltaX) * dpr;
-      this.callbacks.onPan(-delta);
+      if (this.callbacks.allowPan?.() !== false) {
+        const delta = (e.shiftKey ? e.deltaY : e.deltaX) * dpr;
+        this.callbacks.onPan(-delta);
+      }
       return;
     }
 
     // Anchored zoom
-    // Normalize delta across browsers
-    const normalizedDelta = Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 100);
-    const zoomFactor = Math.exp(normalizedDelta * 0.0018);
-    this.callbacks.onZoom(cursorScreenPx, zoomFactor);
+    if (this.callbacks.allowZoom?.() !== false) {
+      const normalizedDelta = Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 100);
+      const zoomFactor = Math.exp(normalizedDelta * 0.0018);
+
+      if (e.ctrlKey && this.callbacks.onZoomY) {
+        this.callbacks.onZoomY(cursorScreenPy, zoomFactor);
+      } else {
+        this.callbacks.onZoom(cursorScreenPx, zoomFactor);
+      }
+    }
   };
 }

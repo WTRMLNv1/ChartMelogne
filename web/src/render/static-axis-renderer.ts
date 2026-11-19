@@ -25,6 +25,7 @@ export interface StaticRenderParams {
   timeAxis: TimeAxis;
   theme: Theme;
   priceOptions?: PriceTickOptions;
+  showAxes?: boolean;
 }
 
 export class StaticAxisRenderer {
@@ -42,6 +43,7 @@ export class StaticAxisRenderer {
       timeAxis,
       theme,
       priceOptions,
+      showAxes = true,
     } = params;
 
     const { widthPx, heightPx, plotWidthPx, plotHeightPx, priceAxisWidthPx, dpr } = layout;
@@ -50,7 +52,7 @@ export class StaticAxisRenderer {
     ctx.fillStyle = theme.background;
     ctx.fillRect(0, 0, widthPx, heightPx);
 
-    if (plotWidthPx <= 0 || plotHeightPx <= 0) return;
+    if (!showAxes || plotWidthPx <= 0 || plotHeightPx <= 0) return;
 
     // Font setup
     const fontSize = Math.round((theme.fontSize || 11) * dpr);
