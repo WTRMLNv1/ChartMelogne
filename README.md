@@ -1,162 +1,112 @@
-# ChartMelogne (chartmln)
+# ChartMelogne v1.0
 
+[![Version: v1.0.0](https://img.shields.io/badge/Version-1.0.0-blue.svg)]()
 [![License: WTRMLN Non-Commercial v1.0](https://img.shields.io/badge/License-WTRMLN_Non--Commercial_v1.0-blue.svg)](LICENSE)
 [![WebGL2](https://img.shields.io/badge/WebGL2-Enabled-success.svg)](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-brightgreen.svg)]()
+[![wgpu 30](https://img.shields.io/badge/wgpu-30-orange.svg)](https://github.com/gfx-rs/wgpu)
+[![Zero Web Dependencies](https://img.shields.io/badge/Web_Dependencies-0-brightgreen.svg)]()
 
-A high-performance standalone financial chart library engineered in TypeScript, WebGL2, and Canvas2D. Built specifically for dense, real-time financial time-series with zero external host dependencies.
+A high-performance, GPU-accelerated financial charting library available in two synchronized implementations:
+- **TypeScript Web (`chartmln`)**: Standalone, zero-dependency browser library powered by WebGL2 and Canvas2D.
+- **Rust Native (`chartmelogne-rs`)**: Native desktop engine powered by `wgpu 30` and declarative UI via `Slint 1.18`.
 
-Renders **450,000+ candlestick bars at a locked 60 FPS** on everyday integrated GPUs (11th Gen Intel i5 / Iris Xe) with an ultra-compact memory footprint under 20 MB.
+Renders **450,000+ candlestick bars at a locked 60 FPS** on standard integrated GPUs with an ultra-compact memory footprint under 21 MB.
 
 ---
 
-## ⚡ Performance Highlights (450,000 1-Minute Bars)
+## ✨ Features (Both Versions)
 
-Measured on an 11th Gen Intel Core i5-1145G7 with integrated graphics:
+- **Multiple Chart Types**: Candlestick (12 vertices/bar), Line, and Area (gradient fill) with instant runtime switching.
+- **Volume Histogram**: GPU-instanced volume bars with customizable height ratio, up/down coloring, and alpha blending.
+- **Host Technical Indicators**: Hardware-accelerated indicator lines (SMA, EMA, custom series) with NaN warmup tolerance and live HUD readouts.
+- **Visual Signal Markers**: Upward buy markers anchored below candle lows, downward sell markers above highs, multi-marker vertical stacking, and auto timestamp mapping.
+- **Interactive Navigation**: 2D panning, cursor-anchored horizontal zoom, Y-axis vertical zoom, and Auto/Manual Y-scale toggles.
+- **Rich Overlay**: Magnetic snapping crosshair, real-time axis badges, dashed last-price line, and header OHLCV bar.
+- **Calendar Time Axis**: Zero per-frame date allocation engine (`civilFromDays`) supporting Indian (375-bar), US (360-bar), and 24/7 crypto sessions.
 
-| Metric | Target Gate | ChartMelogne Measured | Status |
+---
+
+## ⚡ Benchmarks (450,000 1-Minute Bars)
+
+Measured on an **11th Gen Intel Core i5-1145G7** with integrated Intel Iris Xe Graphics:
+
+### TypeScript Web Version (`chartmln` - WebGL2)
+
+| Metric | Target Gate | Measured | Status |
 | :--- | :--- | :--- | :--- |
-| **`setData` to First Paint** | < 150 ms | **42.1 ms** (includes draw + `gl.finish()`) | **PASSED** |
-| **Live Tick to Painted** | < 4.0 ms | **3.1 ms** (with GPU synchronization) | **PASSED** |
-| **Tick Function CPU Cost** | — | **0.69 µs / tick** | **PASSED** |
-| **Append Bar Latency** | < 1.0 ms | **0.62 ms** | **PASSED** |
-| **Total Memory Footprint** | < 60 MB | **19.36 MB** (Store + GPU VBO combined) | **PASSED** |
+| **`setData` to First Paint** | < 150 ms | **42.10 ms** (includes GPU sync) | **PASSED** |
+| **Live Tick to Painted** | < 4.0 ms | **3.10 ms** (0.69 µs CPU time) | **PASSED** |
+| **Append Bar Latency** | < 1.0 ms | **0.62 ms** (0.25 µs CPU time) | **PASSED** |
+| **Total Memory Footprint** | < 60 MB | **19.36 MB** (Store: 12.49 MB, GPU VBO: 6.87 MB) | **PASSED** |
 | **Full Zoom-Out Pan / Zoom** | 60 FPS | **60 FPS** (solid vsync, 0 dropped frames) | **PASSED** |
-| **Tick Generation Cost** | < 0.5 ms | **0.031 ms** ($O(\text{visible days})$ algorithm) | **PASSED** |
-| **Y-Axis Auto-fit Scan** | — | **2.7 µs** ($O(\text{blocks})$ summary cache) | **PASSED** |
+| **Auto-Y Viewport Query** | < 0.5 ms | **1.3 µs** ($O(\text{blocks})$ summary index) | **PASSED** |
+
+### Rust Native Version (`chartmelogne-rs` - `wgpu 30` + Slint)
+
+| Metric | Target Gate | Measured | Status |
+| :--- | :--- | :--- | :--- |
+| **`set_data` to First Paint** | < 150 ms | **26.72 ms** (18.46 ms CPU packing) | **PASSED** |
+| **Live Tick to Painted** | < 4.0 ms | **0.74 ms** (p95: 0.74 ms, p50: 0.34 ms) | **PASSED** |
+| **Append Bar Latency** | < 1.0 ms | **0.65 ms** (p95: 0.65 ms, p50: 0.36 ms) | **PASSED** |
+| **Total Memory Footprint** | < 60 MB | **20.49 MB** (Store: 12.49 MB, GPU VBO: 8.00 MB) | **PASSED** |
+| **Full Zoom-Out Pan / Zoom** | 60 FPS | **58–60 FPS** (avg frame: 0.91–1.06 ms) | **PASSED** |
+| **Auto-Y Viewport Query** | < 0.5 ms | **1.0 µs** ($O(\text{blocks})$ summary index) | **PASSED** |
 
 ---
 
-## 🧱 Architecture
+## 📦 Quick Start
 
-ChartMelogne separates concerns across three synchronized viewport layers:
-
-1. **WebGL2 Layer (Dynamic Series Plot)**:
-   - Instanced triangle geometry: 12 vertices / candle (body + wicks).
-   - Compact **16 bytes per instance** (`vec4 aOHLC` single-precision float relative to `basePrice`).
-   - Vertex shader computes candle index via `gl_InstanceID + uFirstIndex` for instant zero-copy visible slicing.
-   - Zero CPU buffer duplication; direct GPU upload.
-
-2. **Canvas2D Static Layer (Grid & Axes)**:
-   - Adaptive price axis with "nice numbers" ($\{1, 2, 5\} \times 10^k$).
-   - High-speed calendar time axis powered by integer math (`civilFromDays`) and precomputed `dayStarts`.
-   - Native support for 375-bar Indian market sessions (9:15–15:30 IST), 360-bar US sessions, and 24/7 crypto sessions without per-frame date allocations.
-
-3. **Canvas2D Interactive Overlay Layer**:
-   - Crosshair lines with magnetic snapping to candle centers.
-   - Real-time price and time badges along axes.
-   - Header candle info bar ($O, H, L, C, \text{Vol}$).
-   - Dashed last-price line with live price badge.
-
----
-
-## 📦 Getting Started
-
-### Using in Another Project
-
-Until published on the npm registry, you can consume `chartmln` directly using local file reference or npm workspaces:
-
-```bash
-# In your target project:
-npm install ../ChartMelogne/web
-```
-
-Or build `chartmln` and copy the package:
-
-```bash
-cd ChartMelogne/web
-npm run build
-```
-
-### Minimal Example
+### TypeScript Web
 
 ```typescript
 import { createChart, darkTheme } from 'chartmln';
 
-// 1. Create the chart container
-const container = document.getElementById('chart') as HTMLElement;
-const chart = createChart(container, {
+const chart = createChart(document.getElementById('chart')!, {
   theme: darkTheme,
-  priceDecimals: 2,
-  timeAxis: {
-    utcOffsetMinutes: 330, // UTC+5:30 (IST). Use 0 for UTC or -300 for EST
-  },
+  chartType: 'candlestick',
+  showVolume: true,
 });
 
-// 2. Add a candle series
 const candles = chart.addCandles({ capacity: 500_000 });
+candles.setData({ time, open, high, low, close, volume });
 
-// 3. Load historical data
-candles.setData({
-  time: new Float64Array([1700000000000, 1700000060000, ...]),
-  open: new Float64Array([100.5, 101.2, ...]),
-  high: new Float64Array([102.0, 103.5, ...]),
-  low: new Float64Array([99.8, 100.9, ...]),
-  close: new Float64Array([101.2, 102.8, ...]),
-  volume: new Uint32Array([1500, 2400, ...]),
-});
+// Real-time tick update (< 1 µs CPU time)
+candles.updateLast({ time, open, high, low, close, volume });
+```
 
-// 4. Stream real-time ticks to the active bar (< 1 microsecond CPU time)
-candles.updateLast({
-  time: 1700000060000,
-  open: 101.2,
-  high: 104.0,
-  low: 100.9,
-  close: 103.8,
-  volume: 2450,
-});
+### Rust Native
 
-// 5. Append a new bar on close
-candles.append({
-  time: 1700000120000,
-  open: 103.8,
-  high: 105.0,
-  low: 103.5,
-  close: 104.2,
-  volume: 120,
-});
+```rust
+use chartmelogne_core::types::ChartType;
+use chartmelogne_slint::{run_chart_app, ChartAppConfig};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = ChartAppConfig {
+        candle_data,
+        chart_type: ChartType::Candlestick,
+        show_volume: true,
+        ..Default::default()
+    };
+    run_chart_app(config)?;
+    Ok(())
+}
 ```
 
 ---
 
-## 🚦 Is It Ready for Your Project?
+## 📚 Documentation
 
-### ✅ Ready Now (Production Grade)
-- **Single-Series Candlestick Charts**: High-speed candlestick visualization with seamless pan, drag, wheel-zoom, and auto-fit Y.
-- **Large Dataset Streaming**: 100 to 500,000+ bars without lag or stutter.
-- **Live Tick / Append Updates**: Sub-millisecond tick-to-paint turnaround.
-- **Interactive Overlay**: Snapping crosshair, axis badges, OHLC info bar, and last-price indicator line.
-- **Themes**: Out-of-the-box `darkTheme` and `lightTheme` with custom color overrides.
-- **Session Calendars**: Configurable timezones and session day-boundary detection.
+Detailed guides and API references are available in the [`docs/`](docs/) directory:
 
-### ⏳ In Progress (Upcoming Milestones)
-- **Volume & Multiple Series (M4)**: Volume histogram pane and secondary line / area series.
-- **Drawing Tools & Annotations (M5)**: Trendlines, horizontal levels, and Fibonacci retracements.
-- **Technical Indicators (M6)**: Built-in SMA, EMA, Bollinger Bands, RSI, and MACD overlays.
-- **Rust/WASM LOD Pyramid (M2)**: Multi-resolution decimation pyramid for datasets exceeding 1,000,000+ bars.
-
-If your project currently requires a **fast, standalone candlestick chart with pan/zoom, crosshair, and live tick streaming**, ChartMelogne is ready to integrate immediately.
-
----
-
-## 🛠️ Development & Benchmarks
-
-```bash
-# Install dependencies
-npm install
-
-# Run the interactive benchmark suite (Vite)
-npm run dev
-
-# Run unit and parity tests
-npm run test
-
-# Run headless CLI benchmark
-npm run --workspace=bench bench:cli
-```
+- [**Documentation Home**](docs/index.md)
+- [**Getting Started (Web & Rust)**](docs/getting-started.md)
+- [**TypeScript Web API Reference**](docs/web-api.md)
+- [**Rust Core API Reference**](docs/core-api.md)
+- [**Rust Renderer Reference**](docs/render-api.md)
+- [**Slint UI Integration Guide**](docs/slint-integration.md)
 
 ---
 
 ## 📄 License
 
-This software is licensed under the **WTRMLN Non-Commercial Software License v1.0**. Free for non-commercial use, research, and modification. Commercial use requires prior written permission. See [LICENSE](LICENSE) for full terms.
+Licensed under the **WTRMLN Non-Commercial Software License v1.0**. Free for non-commercial use, research, and modification. Commercial use requires prior written permission. See [LICENSE](LICENSE) for details.

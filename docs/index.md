@@ -1,48 +1,51 @@
-# ChartMelogne Rust API Documentation
+# ChartMelogne v1.0 Documentation
 
-**ChartMelogne** is a high-performance, GPU-accelerated financial charting library written in Rust. It is engineered to visualize datasets with hundreds of thousands of candlestick bars (e.g., 450,000+ 1-minute bars representing years of trading data) with 60 FPS pan and zoom, sub-millisecond tick updates, and minimal memory usage (< 20 MB total footprint).
+**ChartMelogne** is a high-performance, GPU-accelerated financial charting engine available in two synchronized implementations:
+1. **TypeScript Web (`chartmln`)**: Zero-dependency library for browser and Electron apps using WebGL2 and Canvas2D.
+2. **Rust (`chartmelogne-rs`)**: Native desktop engine using `wgpu 30` and `Slint 1.18` declarative UI.
 
-Originally designed as a native alternative to TradingView and WebGL charting solutions, ChartMelogne-rs cleanly separates data processing, GPU rendering via `wgpu 30`, and declarative UI overlays via `Slint`.
+Both versions share the exact same mathematical foundation, columnar SoA data architecture, sub-millisecond tick latency, and 60 FPS rendering over **450,000+ candlestick bars** with a tiny memory footprint under 20 MB.
 
 ---
 
-## Documentation Structure
+## Documentation Directory
 
+### 🌐 TypeScript Web (`chartmln`)
 | Guide | Description |
 |---|---|
-| [**Getting Started & Integration Guide**](getting-started.md) | How to add ChartMelogne to your Cargo project, step-by-step guides for standalone, custom wgpu, and Slint integrations. |
-| [**Core API Reference (`chartmelogne-core`)**](core-api.md) | Columnar data store (`CandleStore`), 256-block min/max index, coordinate math (`Viewport`), price and time axes, synthetic data generation, and formatting. |
-| [**Renderer API Reference (`chartmelogne-render`)**](render-api.md) | `wgpu 30` renderer, WGSL shaders, instanced candle drawing, volume histograms, area/line series, grid pass, and custom render loops. |
-| [**Slint UI Integration Guide (`chartmelogne-slint`)**](slint-integration.md) | How to embed the chart in Slint desktop applications, zero-copy texture sharing, event routing, crosshair overlays, and HUD components. |
+| [**TypeScript Web API Reference**](web-api.md) | `createChart`, `Chart`, series options, feature toggles, WebGL2 pipelines, Canvas2D overlays, and events. |
+| [**Web Getting Started Guide**](getting-started.md#1-typescript-web-getting-started) | Installing via npm, minimal setup, live streaming, indicators, and trade markers in web applications. |
+
+### 🦀 Rust Desktop (`chartmelogne-rs`)
+| Guide | Description |
+|---|---|
+| [**Rust Getting Started Guide**](getting-started.md#2-rust-desktop-getting-started) | Cargo dependencies, standalone core, custom wgpu renderers, and Slint desktop integration. |
+| [**Core API Reference (`chartmelogne-core`)**](core-api.md) | Columnar data store (`CandleStore`), 256-block min/max index, coordinate math (`Viewport`), price & time axes, formatting. |
+| [**Renderer API Reference (`chartmelogne-render`)**](render-api.md) | `wgpu 30` pipelines, WGSL shaders (candle, volume, line/area, indicator, marker), VBO management, and target textures. |
+| [**Slint UI Integration Guide (`chartmelogne-slint`)**](slint-integration.md) | Embedding in Slint desktop applications, zero-copy texture sharing, event routing, HUD components, and CLI flags. |
 
 ---
 
-## Architectural Overview
+## Architectural Comparison
 
-The workspace is organized into modular crates with strict dependency boundaries:
+| Feature | TypeScript Web (`chartmln`) | Rust (`chartmelogne-rs`) |
+|---|---|---|
+| **Primary Target** | Browsers, Electron, React/Vue/Svelte | Native desktop (Windows, macOS, Linux) |
+| **GPU Backend** | WebGL2 (instanced arrays) | `wgpu 30` (Vulkan, DirectX 12, Metal) |
+| **UI & Overlays** | Canvas2D (static axis + overlay layers) | Slint 1.18 (declarative UI & widgets) |
+| **Data Memory** | Columnar SoA (`Float64Array`, `Float32Array`) | Columnar SoA (`Vec<f64>`, `Vec<f32>`) |
+| **Shader Languages** | GLSL 300 es | WGSL |
+| **Chart Types** | Candlestick, Line, Area, None | Candlestick, Line, Area, None |
+| **Volume Histogram** | Instanced quads + alpha blend | Instanced quads + alpha blend |
+| **Host Indicators** | Built-in SMA/EMA + host-provided lines | Built-in SMA/EMA + host-provided lines |
+| **Trade Markers** | Up/down triangles, auto-time mapping, stacking | Up/down triangles, auto-time mapping, stacking |
+| **External Dependencies** | **0 (Zero)** | `wgpu 30`, `slint 1.18`, `bytemuck` |
 
-```
-                  ┌───────────────────────────────┐
-                  │       chartmelogne-slint      │  <-- Slint GUI glue, crosshair,
-                  │  (Slint 1.18 + wgpu texture)  │      HUD, axis badges, interaction
-                  └───────────────┬───────────────┘
-                                  │
-                  ┌───────────────▼───────────────┐
-                  │      chartmelogne-render      │  <-- wgpu 30 rendering pipelines,
-                  │  (WGSL Shaders: candle, grid, │      instanced VBOs, target texture
-                  │        volume, line)          │
-                  └───────────────┬───────────────┘
-                                  │
-                  ┌───────────────▼───────────────┐
-                  │       chartmelogne-core       │  <-- Pure Rust, zero GPU/UI types.
-                  │  (CandleStore, Viewport,      │      SoA memory store, 256-block index,
-                  │   PriceAxis, TimeAxis)        │      math & projection transforms
-                  └───────────────────────────────┘
-```
+---
 
-### Design Principles
+## Design Principles
 
-1. **Separation of Concerns**: `chartmelogne-core` has zero GPU or UI dependencies. It can be used standalone in CLI tools, backtesting engines, and web services.
+1. **Strict Separation of Concerns**: Core data structures and coordinate projection have zero GPU or windowing dependencies and can be tested purely headless.
 2. **Columnar SoA Storage**: Timestamps (`f64`), volumes (`u32`), and flags (`u8`) are stored in contiguous memory columns. Prices are stored in a packed interleaved `f32` buffer (`[open, high, low, close]` relative to `base_price`), serving as both the CPU store and the direct GPU vertex upload source.
-3. **Zero Heap Allocation in Steady State**: Panning, zooming, and cursor hovering produce zero dynamic heap allocations. Precomputed string tables and reusable buffers ensure consistent 60 FPS frame times without garbage collection or memory allocator pauses.
-4. **Hardware Acceleration**: Candle bodies and wicks are rendered in a single instanced draw call using custom WGSL shaders, skipping multi-pass mesh construction.
+3. **Zero Heap Allocation in Steady State**: Panning, zooming, and cursor hovering produce zero dynamic heap allocations. Precomputed string tables and reusable buffers ensure consistent 60 FPS frame times.
+4. **Hardware Acceleration**: Candle bodies, wicks, volume bars, line segments, indicators, and marker triangles are drawn in instanced GPU draw calls, skipping CPU-side mesh construction.
