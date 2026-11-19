@@ -6,7 +6,16 @@ import { TimeAxis } from './axis/time-axis.js';
 import { Viewport } from './viewport/viewport.js';
 import { InteractionHandler } from './input/interaction-handler.js';
 import { darkTheme } from './themes.js';
-import type { ChartOptions, CandleSeriesOptions, Theme, ViewportState } from './types.js';
+import type {
+  ChartOptions,
+  CandleSeriesOptions,
+  ChartMarker,
+  ChartType,
+  HostIndicator,
+  Theme,
+  ViewportMode,
+  ViewportState,
+} from './types.js';
 
 export interface ChartEventMap {
   visibleRangeChange: (state: ViewportState) => void;
@@ -18,18 +27,28 @@ export class Chart {
   private options: ChartOptions;
   private theme: Theme;
 
-  // Stacked canvas layers (Section 3.3)
+  // Options & Toggles matching Rust
+  private chartType: ChartType;
+  private showVolume: boolean;
+  private showIndicators: boolean;
+  private showMarkers: boolean;
+  private showAxes: boolean;
+  private allowZoom: boolean;
+  private allowPan: boolean;
+  private showCrosshair: boolean;
+
+  // Stacked canvas layers
   // 1. Static Layer (Canvas2D) - background, grid, axis labels
   private staticCanvas: HTMLCanvasElement;
   private staticCtx: CanvasRenderingContext2D;
   private staticRenderer: StaticAxisRenderer;
 
-  // 2. Series Layer (WebGL2) - candles
+  // 2. Series Layer (WebGL2) - candles, volume, line/area, indicators, markers
   private seriesCanvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private candleRenderer: CandleRenderer;
 
-  // 3. Overlay Layer (Canvas2D) - crosshair, badges, last-price line
+  // 3. Overlay Layer (Canvas2D) - crosshair, badges, last-price line, HUD indicators, marker labels
   private overlayCanvas: HTMLCanvasElement;
   private overlayCtx: CanvasRenderingContext2D;
   private overlayRenderer: OverlayRenderer;
@@ -66,6 +85,15 @@ export class Chart {
     this.container = container;
     this.options = options;
     this.theme = options.theme ?? darkTheme;
+
+    this.chartType = options.chartType ?? 'candlestick';
+    this.showVolume = options.showVolume ?? true;
+    this.showIndicators = options.showIndicators ?? false;
+    this.showMarkers = options.showMarkers ?? true;
+    this.showAxes = options.showAxes ?? true;
+    this.allowZoom = options.allowZoom ?? true;
+    this.allowPan = options.allowPan ?? true;
+    this.showCrosshair = options.showCrosshair ?? true;
 
     // Apply container styling
     this.container.style.position = 'relative';
@@ -113,13 +141,22 @@ export class Chart {
           this.emit('visibleRangeChange', this.viewport.getState());
           this.requestRender();
         },
+        onPanY: (deltaScreenPy) => {
+          this.viewport.panYByPixels(deltaScreenPy);
+          this.emit('visibleRangeChange', this.viewport.getState());
+          this.requestRender();
+        },
         onZoom: (cursorScreenPx, zoomFactor) => {
           this.viewport.zoomAt(cursorScreenPx, zoomFactor);
           this.emit('visibleRangeChange', this.viewport.getState());
           this.requestRender();
         },
+        onZoomY: (cursorScreenPy, zoomFactor) => {
+          this.viewport.zoomYAt(cursorScreenPy, zoomFactor);
+          this.emit('visibleRangeChange', this.viewport.getState());
+          this.requestRender();
+        },
         onPointerMove: (screenX, screenY) => {
-          // Note: screenY from InteractionHandler was bottom-up; convert to top-down for Canvas2D
           const topDownY = this.layout.heightPx - screenY;
           this.crosshairState.screenX = screenX;
           this.crosshairState.screenY = topDownY;
@@ -133,6 +170,8 @@ export class Chart {
           this.crosshairState.active = false;
           this.requestOverlayRender();
         },
+        allowPan: () => this.allowPan,
+        allowZoom: () => this.allowZoom,
       },
       () => this.dpr
     );
@@ -169,8 +208,8 @@ export class Chart {
     const widthPx = Math.round(cssW * this.dpr);
     const heightPx = Math.round(cssH * this.dpr);
 
-    const priceAxisWidthPx = Math.round(65 * this.dpr);
-    const timeAxisHeightPx = Math.round(28 * this.dpr);
+    const priceAxisWidthPx = this.showAxes ? Math.round(65 * this.dpr) : 0;
+    const timeAxisHeightPx = this.showAxes ? Math.round(28 * this.dpr) : 0;
     const plotWidthPx = Math.max(1, widthPx - priceAxisWidthPx);
     const plotHeightPx = Math.max(1, heightPx - timeAxisHeightPx);
 
@@ -191,8 +230,13 @@ export class Chart {
     this.overlayCanvas.height = heightPx;
 
     // Series canvas is styled to cover the plot area
-    this.seriesCanvas.style.width = `${cssW - 65}px`;
-    this.seriesCanvas.style.height = `${cssH - 28}px`;
+    if (this.showAxes) {
+      this.seriesCanvas.style.width = `${cssW - 65}px`;
+      this.seriesCanvas.style.height = `${cssH - 28}px`;
+    } else {
+      this.seriesCanvas.style.width = '100%';
+      this.seriesCanvas.style.height = '100%';
+    }
     this.seriesCanvas.width = plotWidthPx;
     this.seriesCanvas.height = plotHeightPx;
 
@@ -216,6 +260,8 @@ export class Chart {
 
     if (type === 'full') {
       this.candleRenderer.uploadData(store.ohlc, store.count);
+      this.candleRenderer.uploadVolumeData(store.volumeInstances, store.count);
+      this.syncIndicatorsAndMarkers();
       this.fitContent();
     } else if (type === 'append') {
       const wasFollowing = this.viewport.isLastBarVisible();
@@ -223,11 +269,170 @@ export class Chart {
         this.viewport.fromIndex += 1;
       }
       this.candleRenderer.uploadData(store.ohlc, store.count);
+      this.candleRenderer.uploadVolumeData(store.volumeInstances, store.count);
+      this.syncIndicatorsAndMarkers();
     } else if (type === 'updateLast') {
       this.candleRenderer.updateSubData(store.scratchInstance, index);
+      const isUp = store.getClose(index) >= store.getOpen(index) ? 1.0 : 0.0;
+      this.candleRenderer.updateVolumeSubData(new Float32Array([store.volume[index], isUp]), index);
+    } else if (type === 'indicator' || type === 'marker') {
+      this.syncIndicatorsAndMarkers();
     }
 
     this.requestRender();
+  }
+
+  private syncIndicatorsAndMarkers(): void {
+    if (this.candleSeriesList.length === 0) return;
+    const store = this.candleSeriesList[0].getStore();
+
+    for (const ind of store.indicators) {
+      const rel = store.getIndicatorRelativeF32(ind);
+      this.candleRenderer.uploadIndicatorData(ind.id, rel);
+    }
+
+    const gpuMarkers = store.getMarkersGpuInstances();
+    this.candleRenderer.uploadMarkersData(gpuMarkers);
+  }
+
+  // Feature Toggles and Controls
+  setChartType(type: ChartType): void {
+    this.chartType = type;
+    this.requestRender();
+  }
+
+  getChartType(): ChartType {
+    return this.chartType;
+  }
+
+  setShowVolume(show: boolean): void {
+    this.showVolume = show;
+    this.requestRender();
+  }
+
+  getShowVolume(): boolean {
+    return this.showVolume;
+  }
+
+  setShowIndicators(show: boolean): void {
+    this.showIndicators = show;
+    this.requestRender();
+  }
+
+  getShowIndicators(): boolean {
+    return this.showIndicators;
+  }
+
+  setShowMarkers(show: boolean): void {
+    this.showMarkers = show;
+    this.requestRender();
+  }
+
+  getShowMarkers(): boolean {
+    return this.showMarkers;
+  }
+
+  setShowAxes(show: boolean): void {
+    if (this.showAxes !== show) {
+      this.showAxes = show;
+      this.resize();
+    }
+  }
+
+  getShowAxes(): boolean {
+    return this.showAxes;
+  }
+
+  setAllowZoom(allow: boolean): void {
+    this.allowZoom = allow;
+  }
+
+  getAllowZoom(): boolean {
+    return this.allowZoom;
+  }
+
+  setAllowPan(allow: boolean): void {
+    this.allowPan = allow;
+  }
+
+  getAllowPan(): boolean {
+    return this.allowPan;
+  }
+
+  setShowCrosshair(show: boolean): void {
+    this.showCrosshair = show;
+    this.requestOverlayRender();
+  }
+
+  getShowCrosshair(): boolean {
+    return this.showCrosshair;
+  }
+
+  setTheme(theme: Theme): void {
+    this.theme = theme;
+    this.requestRender();
+  }
+
+  getTheme(): Theme {
+    return this.theme;
+  }
+
+  setViewportMode(mode: ViewportMode): void {
+    this.viewport.yMode = mode;
+  }
+
+  getViewportMode(): ViewportMode {
+    return this.viewport.yMode;
+  }
+
+  panYByPixels(deltaScreenPy: number): void {
+    this.viewport.panYByPixels(deltaScreenPy);
+    this.emit('visibleRangeChange', this.viewport.getState());
+    this.requestRender();
+  }
+
+  zoomYAt(cursorScreenPy: number, zoomFactor: number): void {
+    this.viewport.zoomYAt(cursorScreenPy, zoomFactor);
+    this.emit('visibleRangeChange', this.viewport.getState());
+    this.requestRender();
+  }
+
+  addIndicator(indicator: HostIndicator): void {
+    if (this.candleSeriesList.length > 0) {
+      this.candleSeriesList[0].addIndicator(indicator);
+    }
+  }
+
+  removeIndicator(id: string): boolean {
+    if (this.candleSeriesList.length > 0) {
+      this.candleRenderer.removeIndicatorData(id);
+      return this.candleSeriesList[0].removeIndicator(id);
+    }
+    return false;
+  }
+
+  clearIndicators(): void {
+    if (this.candleSeriesList.length > 0) {
+      this.candleSeriesList[0].clearIndicators();
+    }
+  }
+
+  addMarker(marker: ChartMarker): void {
+    if (this.candleSeriesList.length > 0) {
+      this.candleSeriesList[0].addMarker(marker);
+    }
+  }
+
+  setMarkers(markers: ChartMarker[]): void {
+    if (this.candleSeriesList.length > 0) {
+      this.candleSeriesList[0].setMarkers(markers);
+    }
+  }
+
+  clearMarkers(): void {
+    if (this.candleSeriesList.length > 0) {
+      this.candleSeriesList[0].clearMarkers();
+    }
   }
 
   setVisibleRange(fromIndex: number, toIndex: number): void {
@@ -317,6 +522,9 @@ export class Chart {
     const { min, max } = store.getVisibleMinMax(vp.fromIndex, vp.fromIndex + vp.barsVisible);
     vp.updateAutoY(min, max);
 
+    // Visible max volume
+    const volMax = store.getVisibleMaxVolume(vp.fromIndex, vp.fromIndex + vp.barsVisible);
+
     // 1. Static layer (Canvas2D) - background, grid, axes
     this.staticRenderer.render(this.staticCtx, {
       layout: this.layout,
@@ -330,12 +538,13 @@ export class Chart {
       dayCount: store.dayCount,
       timeAxis: this.timeAxis,
       theme: this.theme,
+      showAxes: this.showAxes,
       priceOptions: {
         priceDecimals: this.options.priceDecimals,
       },
     });
 
-    // 2. Series layer (WebGL2) - candles
+    // 2. Series layer (WebGL2) - candles, volume, line/area, indicators, markers
     const gl = this.gl;
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -351,9 +560,15 @@ export class Chart {
       viewportHeightPx: this.layout.plotHeightPx,
       dpr: this.dpr,
       theme: this.theme,
+      chartType: this.chartType,
+      showVolume: this.showVolume,
+      volumeMax: volMax,
+      showIndicators: this.showIndicators,
+      indicators: store.indicators,
+      showMarkers: this.showMarkers,
     });
 
-    // 3. Overlay layer (Canvas2D) - crosshair, badges, last-price line
+    // 3. Overlay layer (Canvas2D) - crosshair, badges, last-price line, HUD indicators, marker labels
     this.renderOverlay();
   }
 
@@ -373,6 +588,10 @@ export class Chart {
       yMax: vp.yMax,
       priceDecimals: this.options.priceDecimals ?? 2,
       theme: this.theme,
+      showCrosshair: this.showCrosshair,
+      showAxes: this.showAxes,
+      showIndicators: this.showIndicators,
+      showMarkers: this.showMarkers,
     });
   }
 

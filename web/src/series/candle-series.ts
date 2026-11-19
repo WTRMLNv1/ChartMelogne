@@ -1,7 +1,7 @@
 import { CandleStore } from '../data/candle-store.js';
-import type { Bar, CandleData, CandleSeriesOptions } from '../types.js';
+import type { Bar, CandleData, CandleSeriesOptions, ChartMarker, HostIndicator } from '../types.js';
 
-export type SeriesDataChangeType = 'full' | 'append' | 'updateLast';
+export type SeriesDataChangeType = 'full' | 'append' | 'updateLast' | 'indicator' | 'marker';
 
 export class CandleSeries {
   private store: CandleStore;
@@ -35,5 +35,46 @@ export class CandleSeries {
     const idx = this.store.updateLast(bar);
     this.onDataChanged?.('updateLast', idx);
     return idx;
+  }
+
+  addIndicator(indicator: HostIndicator): void {
+    this.store.addIndicator(indicator);
+    this.onDataChanged?.('indicator', 0);
+  }
+
+  removeIndicator(id: string): boolean {
+    const res = this.store.removeIndicator(id);
+    if (res) {
+      this.onDataChanged?.('indicator', 0);
+    }
+    return res;
+  }
+
+  clearIndicators(): void {
+    this.store.clearIndicators();
+    this.onDataChanged?.('indicator', 0);
+  }
+
+  getIndicators(): HostIndicator[] {
+    return this.store.indicators;
+  }
+
+  addMarker(marker: ChartMarker): void {
+    this.store.addMarker(marker);
+    this.onDataChanged?.('marker', 0);
+  }
+
+  setMarkers(markers: ChartMarker[]): void {
+    this.store.setMarkers(markers);
+    this.onDataChanged?.('marker', 0);
+  }
+
+  clearMarkers(): void {
+    this.store.clearMarkers();
+    this.onDataChanged?.('marker', 0);
+  }
+
+  getMarkers(): ChartMarker[] {
+    return this.store.markers;
   }
 }
