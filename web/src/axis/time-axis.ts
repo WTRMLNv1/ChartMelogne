@@ -354,12 +354,11 @@ export class TimeAxis {
       let nextDayStartIdx = firstDayIdx;
 
       for (let i = startIdx; i <= endIdx; i += minBarsBetweenTicks) {
-        // Check if there is an intervening day boundary
-        let isDayStart = false;
-        if (nextDayStartIdx < dCount && dStarts[nextDayStartIdx] <= i) {
-          if (dStarts[nextDayStartIdx] >= startIdx) {
-            isDayStart = true;
-          }
+        while (nextDayStartIdx < dCount && dStarts[nextDayStartIdx] < i) {
+          nextDayStartIdx++;
+        }
+        const isDayStart = nextDayStartIdx < dCount && dStarts[nextDayStartIdx] === i;
+        if (isDayStart) {
           nextDayStartIdx++;
         }
 

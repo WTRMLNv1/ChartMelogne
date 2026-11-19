@@ -36,13 +36,16 @@ export function getNicePriceStep(rawStep: number): number {
  * Derives the number of decimal places needed to represent the step without floating point rounding artifacts.
  */
 export function getPrecision(step: number): number {
-  if (step >= 1) {
+  if (step >= 1 || !Number.isFinite(step) || step <= 0) {
     return 2;
   }
-  const s = step.toString();
-  const dot = s.indexOf('.');
-  if (dot === -1) return 0;
-  return s.length - dot - 1;
+  let p = 0;
+  let val = step;
+  while (p < 10 && Math.abs(val - Math.round(val)) > Math.max(1e-12, 1e-5 * val)) {
+    val *= 10;
+    p++;
+  }
+  return p;
 }
 
 /**

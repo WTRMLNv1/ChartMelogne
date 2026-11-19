@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
-import { generatePriceTicks, getNicePriceStep } from './price-axis.js';
+import { generatePriceTicks, getNicePriceStep, getPrecision } from './price-axis.js';
 
 describe('Price Tick Generation (Section 8.1 & 12.1)', () => {
   test('nice steps follow {1, 2, 5} x 10^k pattern', () => {
@@ -59,5 +59,15 @@ describe('Price Tick Generation (Section 8.1 & 12.1)', () => {
     for (const t of ticks) {
       assert.strictEqual(Number(t.label), t.price);
     }
+  });
+
+  test('getPrecision for sub-penny and crypto step sizes', () => {
+    assert.strictEqual(getPrecision(0.1), 1);
+    assert.strictEqual(getPrecision(0.05), 2);
+    assert.strictEqual(getPrecision(0.001), 3);
+    assert.strictEqual(getPrecision(0.0002), 4);
+    assert.strictEqual(getPrecision(0.00005), 5);
+    assert.strictEqual(getPrecision(0.00001), 5);
+    assert.strictEqual(getPrecision(0.000005), 6);
   });
 });

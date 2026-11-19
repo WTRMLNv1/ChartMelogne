@@ -1,4 +1,4 @@
-import type { ViewportState } from '../types.js';
+import type { ViewportMode, ViewportState } from '../types.js';
 
 export interface ViewportOptions {
   minBarsVisible?: number;
@@ -11,7 +11,7 @@ export class Viewport {
   barsVisible: number = 100;
   yMin: number = 0;
   yMax: number = 1;
-  yMode: 'auto' | 'manual' = 'auto';
+  yMode: ViewportMode = 'auto';
 
   // Target values for smooth y auto-fit easing
   targetYMin: number = 0;
@@ -77,22 +77,60 @@ export class Viewport {
   }
 
   panByPixels(deltaScreenPx: number): void {
-    const deltaBars = -deltaScreenPx / this.pxPerBar;
-    this.fromIndex += deltaBars;
-    this.clamp();
+    const ppb = this.pxPerBar;
+    if (ppb > 0 && Number.isFinite(deltaScreenPx)) {
+      const deltaBars = -deltaScreenPx / ppb;
+      this.fromIndex += deltaBars;
+      this.clamp();
+    }
+  }
+
+  panYByPixels(deltaScreenPy: number): void {
+    const ys = this.yScale;
+    if (ys > 0 && Number.isFinite(deltaScreenPy)) {
+      const deltaPrice = deltaScreenPy / ys;
+      this.yMin += deltaPrice;
+      this.yMax += deltaPrice;
+      this.targetYMin = this.yMin;
+      this.targetYMax = this.yMax;
+    }
   }
 
   zoomAt(cursorScreenPx: number, zoomFactor: number): void {
+    if (!Number.isFinite(zoomFactor) || zoomFactor <= 0 || !Number.isFinite(cursorScreenPx)) {
+      return;
+    }
     const anchorBar = this.screenPxToBarIndex(cursorScreenPx);
     const newBarsVisible = this.barsVisible * zoomFactor;
 
     this.barsVisible = this.clampBarsVisible(newBarsVisible);
     const newPxPerBar = this.widthPx / this.barsVisible;
-    this.fromIndex = anchorBar - cursorScreenPx / newPxPerBar;
-    this.clamp();
+    if (newPxPerBar > 0) {
+      this.fromIndex = anchorBar - cursorScreenPx / newPxPerBar;
+      this.clamp();
+    }
+  }
+
+  zoomYAt(cursorScreenPy: number, zoomFactor: number): void {
+    if (!Number.isFinite(zoomFactor) || zoomFactor <= 0 || !Number.isFinite(cursorScreenPy) || this.heightPx <= 0) {
+      return;
+    }
+    const bottomPy = Math.max(0, this.heightPx - cursorScreenPy);
+    const anchorPrice = this.yMin + bottomPy / Math.max(1e-12, this.yScale);
+    const span = this.yMax - this.yMin;
+    const newSpan = Math.max(0.0001, span * zoomFactor);
+
+    const ratio = Math.min(1, Math.max(0, bottomPy / this.heightPx));
+    this.yMin = anchorPrice - ratio * newSpan;
+    this.yMax = anchorPrice + (1.0 - ratio) * newSpan;
+    this.targetYMin = this.yMin;
+    this.targetYMax = this.yMax;
   }
 
   setVisibleRange(fromIndex: number, toIndex: number): void {
+    if (!Number.isFinite(fromIndex) || !Number.isFinite(toIndex)) {
+      return;
+    }
     const span = Math.max(this.minBarsVisible, toIndex - fromIndex);
     this.barsVisible = span;
     this.fromIndex = fromIndex;
@@ -100,7 +138,7 @@ export class Viewport {
   }
 
   updateAutoY(rawMin: number, rawMax: number, immediate: boolean = false): void {
-    if (this.yMode !== 'auto') return;
+    if (this.yMode !== 'auto' || !Number.isFinite(rawMin) || !Number.isFinite(rawMax)) return;
 
     let span = rawMax - rawMin;
     if (span <= 0) span = Math.max(1, Math.abs(rawMin) * 0.1);
@@ -109,7 +147,7 @@ export class Viewport {
     this.targetYMin = rawMin - pad;
     this.targetYMax = rawMax + pad;
 
-    if (immediate || this.yMin === 0 && this.yMax === 1) {
+    if (immediate || (this.yMin === 0 && this.yMax === 1)) {
       this.yMin = this.targetYMin;
       this.yMax = this.targetYMax;
     } else {
@@ -143,6 +181,9 @@ export class Viewport {
   }
 
   private clampBarsVisible(bars: number): number {
+    if (!Number.isFinite(bars)) {
+      return this.minBarsVisible;
+    }
     const maxBars = Math.max(this.minBarsVisible, this.totalBars > 0 ? this.totalBars * 2 : 10000);
     return Math.min(maxBars, Math.max(this.minBarsVisible, bars));
   }

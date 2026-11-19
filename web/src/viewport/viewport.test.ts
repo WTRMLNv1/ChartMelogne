@@ -65,4 +65,42 @@ describe('Viewport transforms and interaction logic', () => {
     assert.strictEqual(vp.yMin, 100 - expectedPad);
     assert.strictEqual(vp.yMax, 200 + expectedPad);
   });
+
+  test('panYByPixels and zoomYAt adjust y range', () => {
+    const vp = new Viewport();
+    vp.setSize(800, 600, 1);
+    vp.yMin = 100;
+    vp.yMax = 200;
+
+    // Pan Y by 60 device pixels (yScale is 600 / 100 = 6 px per price unit)
+    // deltaPrice = 60 / 6 = 10
+    vp.panYByPixels(60);
+    assert.strictEqual(vp.yMin, 110);
+    assert.strictEqual(vp.yMax, 210);
+
+    // Zoom Y
+    vp.zoomYAt(300, 0.5);
+    assert.ok(vp.yMax - vp.yMin < 100);
+  });
+
+  test('viewport NaN and zero size safety', () => {
+    const vp = new Viewport();
+    vp.setSize(0, 0, 1);
+    vp.panByPixels(100);
+    vp.panYByPixels(100);
+    vp.zoomAt(0, 1.2);
+    vp.zoomYAt(0, 1.2);
+
+    vp.setSize(800, 600, 1);
+    vp.zoomAt(400, NaN);
+    vp.zoomYAt(300, NaN);
+    assert.ok(Number.isFinite(vp.barsVisible));
+    assert.ok(Number.isFinite(vp.fromIndex));
+    assert.ok(Number.isFinite(vp.yMin));
+    assert.ok(Number.isFinite(vp.yMax));
+
+    vp.updateAutoY(NaN, 100, false);
+    assert.ok(Number.isFinite(vp.yMin));
+    assert.ok(Number.isFinite(vp.yMax));
+  });
 });
