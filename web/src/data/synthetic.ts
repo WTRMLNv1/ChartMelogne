@@ -82,3 +82,64 @@ export function generateSyntheticCandles(options: SyntheticDataOptions = {}): Ca
 
   return { time, open, high, low, close, volume, flags };
 }
+
+/**
+ * Computes a simple moving average (SMA).
+ * The first `period - 1` entries are null.
+ */
+export function computeSMA(values: ArrayLike<number>, period: number): Array<number | null> {
+  const len = values.length;
+  const out: Array<number | null> = new Array(len);
+  if (period <= 0 || len === 0) {
+    out.fill(null);
+    return out;
+  }
+  let sum = 0;
+  for (let i = 0; i < len; i++) {
+    sum += values[i];
+    if (i + 1 >= period) {
+      if (i >= period) {
+        sum -= values[i - period];
+      }
+      out[i] = sum / period;
+    } else {
+      out[i] = null;
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes an exponential moving average (EMA).
+ * The first `period - 1` entries are null.
+ */
+export function computeEMA(values: ArrayLike<number>, period: number): Array<number | null> {
+  const len = values.length;
+  const out: Array<number | null> = new Array(len);
+  if (period <= 0 || len === 0) {
+    out.fill(null);
+    return out;
+  }
+  const k = 2.0 / (period + 1.0);
+  let prevEma: number | null = null;
+
+  for (let i = 0; i < len; i++) {
+    const v = values[i];
+    if (i + 1 < period) {
+      out[i] = null;
+    } else if (i + 1 === period) {
+      let sum = 0;
+      for (let j = 0; j < period; j++) {
+        sum += values[j];
+      }
+      const initial = sum / period;
+      prevEma = initial;
+      out[i] = initial;
+    } else {
+      const currentEma: number = (v as number) * k + (prevEma as number) * (1.0 - k);
+      prevEma = currentEma;
+      out[i] = currentEma;
+    }
+  }
+  return out;
+}

@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import { CandleStore, validateCandleData } from './candle-store.js';
-import { generateSyntheticCandles } from './synthetic.js';
+import { generateSyntheticCandles, computeSMA } from './synthetic.js';
 
 describe('CandleStore & Validation', () => {
   test('validates synthetic data successfully', () => {
@@ -260,5 +260,127 @@ describe('CandleStore & Validation', () => {
     const afterUpdate = store.getVisibleMinMax(0, store.count);
     assert.ok(Math.abs(afterUpdate.max - 88888) < 0.05);
     assert.ok(Math.abs(afterUpdate.min - 0.5) < 0.05);
+  });
+
+  test('host indicator registration and relative conversion', () => {
+    const store = new CandleStore(100);
+    const data = generateSyntheticCandles({ count: 100, startPrice: 500, seed: 42 });
+    store.setData(data);
+
+    const sma10 = computeSMA(data.close, 10);
+    assert.strictEqual(sma10.length, 100);
+    assert.strictEqual(sma10[0], null);
+    assert.strictEqual(sma10[8], null);
+    assert.notStrictEqual(sma10[9], null);
+
+    const ind = {
+      id: 'SMA 10',
+      name: 'SMA 10',
+      color: [1.0, 0.5, 0.0, 1.0] as [number, number, number, number],
+      values: sma10,
+    };
+    store.addIndicator(ind);
+    assert.strictEqual(store.indicators.length, 1);
+    assert.strictEqual(store.indicators[0].name, 'SMA 10');
+
+    const rel = store.getIndicatorRelativeF32(ind);
+    assert.strictEqual(rel.length, 100);
+    assert.ok(Number.isNaN(rel[0]));
+    assert.ok(Number.isNaN(rel[8]));
+    assert.ok(!Number.isNaN(rel[9]));
+
+    const expectedRel = (sma10[9] as number) - store.basePrice;
+    assert.ok(Math.abs(rel[9] - expectedRel) < 1e-4);
+
+    assert.strictEqual(store.removeIndicator('SMA 10'), true);
+    assert.strictEqual(store.indicators.length, 0);
+  });
+
+  test('marker registration, time mapping, stacking, and GPU instance layout', () => {
+    const store = new CandleStore(50);
+    const data = generateSyntheticCandles({ count: 50, startPrice: 1000, seed: 99 });
+    store.setData(data);
+    const base = store.basePrice;
+
+    const mUp = { candleIndex: 10, direction: 'up' as const, text: 'BUY' };
+    const mUp2 = { candleIndex: 10, direction: 'up' as const, text: 'BUY 2' };
+    const mDown = { candleIndex: 25, direction: 'down' as const, text: 'SELL' };
+    const customColor: [number, number, number, number] = [0.0, 1.0, 1.0, 1.0];
+    const mCustom = { candleIndex: 40, direction: 'up' as const, color: customColor };
+
+    const time15 = data.time[15];
+    const mTime = { time: time15, direction: 'up' as const };
+    assert.strictEqual(store.resolveMarkerBarIndex(mTime), 15);
+
+    const timeBetween = data.time[20] + 5;
+    const mTimeApprox = { time: timeBetween, direction: 'down' as const };
+    assert.strictEqual(store.resolveMarkerBarIndex(mTimeApprox), 20);
+
+    store.addMarker(mUp);
+    store.addMarker(mUp2);
+    store.addMarker(mDown);
+    store.addMarker(mCustom);
+    store.addMarker(mTime);
+
+    assert.strictEqual(store.markers.length, 5);
+
+    const instances = store.getMarkersGpuInstances();
+    assert.strictEqual(instances.length, 5);
+
+    const low10 = store.getLow(10);
+    assert.strictEqual(instances[0].x, 10);
+    assert.ok(Math.abs(instances[0].yRel - (low10 - base)) < 1e-4);
+    assert.strictEqual(instances[0].dir, 0.0);
+    assert.strictEqual(instances[0].stackIndex, 0);
+
+    assert.strictEqual(instances[1].x, 10);
+    assert.ok(Math.abs(instances[1].yRel - (low10 - base)) < 1e-4);
+    assert.strictEqual(instances[1].dir, 0.0);
+    assert.strictEqual(instances[1].stackIndex, 1);
+
+    const high25 = store.getHigh(25);
+    assert.strictEqual(instances[2].x, 25);
+    assert.ok(Math.abs(instances[2].yRel - (high25 - base)) < 1e-4);
+    assert.strictEqual(instances[2].dir, 1.0);
+    assert.strictEqual(instances[2].stackIndex, 0);
+
+    assert.deepStrictEqual(instances[3].color, customColor);
+
+    store.clearMarkers();
+    assert.strictEqual(store.markers.length, 0);
+    assert.strictEqual(store.getMarkersGpuInstances().length, 0);
+  });
+
+  test('updateLast extreme retraction rescan', () => {
+    const store = new CandleStore(100);
+    store.append({ time: 1000, open: 60, high: 100, low: 50, close: 70, volume: 1000 });
+    store.append({ time: 2000, open: 70, high: 80, low: 60, close: 75, volume: 500 });
+
+    const b1 = store.getVisibleMinMax(0, 2);
+    assert.strictEqual(b1.min, 50);
+    assert.strictEqual(b1.max, 100);
+
+    // Set new temporary extreme low 40
+    store.updateLast({ time: 2000, open: 70, high: 80, low: 40, close: 75, volume: 500 });
+    assert.strictEqual(store.getVisibleMinMax(0, 2).min, 40);
+
+    // Retract that extreme to low 55 (which is > bar 0's low of 50)
+    store.updateLast({ time: 2000, open: 70, high: 80, low: 55, close: 75, volume: 500 });
+    assert.strictEqual(store.getVisibleMinMax(0, 2).min, 50);
+  });
+
+  test('hidden flag filtering in volume and bounds', () => {
+    const store = new CandleStore(100);
+    store.append({ time: 1000, open: 60, high: 70, low: 50, close: 65, volume: 100, flags: 0 });
+    // Hidden bar with outlier values
+    store.append({ time: 2000, open: 500, high: 1000, low: 1, close: 500, volume: 999999, flags: 1 });
+    store.append({ time: 3000, open: 65, high: 75, low: 55, close: 70, volume: 200, flags: 0 });
+
+    const bounds = store.getVisibleMinMax(0, 3);
+    assert.strictEqual(bounds.min, 50);
+    assert.strictEqual(bounds.max, 75);
+
+    const maxVol = store.getVisibleMaxVolume(0, 3);
+    assert.strictEqual(maxVol, 200);
   });
 });
