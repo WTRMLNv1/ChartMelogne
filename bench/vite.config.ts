@@ -4,7 +4,7 @@ import path from 'path';
 export default defineConfig({
   resolve: {
     alias: {
-      chartmln: path.resolve(__dirname, '../web/src/index.ts'),
+      '@wtrmlnv1/chartmln': path.resolve(__dirname, '../web/src/index.ts'),
     },
   },
   server: {

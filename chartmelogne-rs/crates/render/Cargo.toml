@@ -5,7 +5,7 @@ edition = "2021"
 license-file = "../../LICENSE"
 
 [dependencies]
-chartmelogne-core = { path = "../core" }
+chartmelogne-core = { version = "1.0.0", path = "../core" }
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 

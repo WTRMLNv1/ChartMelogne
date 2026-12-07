@@ -4,7 +4,7 @@ import {
   darkTheme,
   lightTheme,
   type Theme,
-} from 'chartmln';
+} from '@wtrmlnv1/chartmln';
 import { MetricsTracker, getWebGLInfo, type BenchmarkReport, type MemoryBreakdown } from './metrics.js';
 import { BenchmarkRunner } from './scenarios.js';
 

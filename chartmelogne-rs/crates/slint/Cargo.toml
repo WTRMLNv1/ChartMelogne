@@ -5,8 +5,8 @@ edition = "2021"
 license-file = "../../LICENSE"
 
 [dependencies]
-chartmelogne-core = { path = "../core" }
-chartmelogne-render = { path = "../render" }
+chartmelogne-core = { version = "1.0.0", path = "../core" }
+chartmelogne-render = { version = "1.0.0", path = "../render" }
 slint = { version = "~1.18", default-features = false, features = [
     "std",
     "backend-winit",

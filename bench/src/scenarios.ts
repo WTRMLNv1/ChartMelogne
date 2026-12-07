@@ -1,4 +1,4 @@
-import type { Chart, CandleSeries } from 'chartmln';
+import type { Chart, CandleSeries } from '@wtrmlnv1/chartmln';
 import { MetricsTracker, computeHistogram, type BenchmarkScenarioResult, type LatencyHistogram } from './metrics.js';
 
 export class BenchmarkRunner {
