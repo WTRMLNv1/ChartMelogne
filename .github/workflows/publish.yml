@@ -39,34 +39,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            asset_name: chartmelogne-windows-x86_64.zip
-            bin_name: chartmelogne.exe
-          - os: ubuntu-latest
-            asset_name: chartmelogne-linux-x86_64.tar.gz
-            bin_name: chartmelogne
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libfontconfig1-dev \
-            libxkbcommon-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxrandr-dev \
-            libgl1-mesa-dev
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -83,23 +59,16 @@ jobs:
         run: cargo build --release --manifest-path chartmelogne-rs/Cargo.toml --bin chartmelogne
 
       - name: Package Windows binary
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Compress-Archive -Path "chartmelogne-rs/target/release/${{ matrix.bin_name }}" -DestinationPath "release-assets/${{ matrix.asset_name }}"
-
-      - name: Package Linux binary
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p release-assets
-          tar -czf "release-assets/${{ matrix.asset_name }}" -C chartmelogne-rs/target/release "${{ matrix.bin_name }}"
+          Compress-Archive -Path "chartmelogne-rs/target/release/chartmelogne.exe" -DestinationPath "release-assets/chartmelogne-windows-x86_64.zip"
 
       - name: Upload release asset
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset_name }}
-          path: release-assets/${{ matrix.asset_name }}
+          name: chartmelogne-windows-x86_64.zip
+          path: release-assets/chartmelogne-windows-x86_64.zip
 
   release-rust:
     if: startsWith(github.ref, 'refs/tags/v')
