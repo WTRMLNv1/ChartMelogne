@@ -573,9 +573,14 @@ dependencies = [
  "bytemuck",
  "chartmelogne-core",
  "chartmelogne-render",
+ "image",
+ "memmap2",
  "pollster",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
+ "toml",
  "wgpu",
 ]
 

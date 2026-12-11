@@ -1,3 +1,9 @@
+pub mod cli;
+pub mod loader;
+pub mod manifest;
+pub mod screenshot;
+pub mod stream;
+
 pub use chartmelogne_core::{
     candle_store::CandleStore,
     format::{format_volume, to_fixed},
@@ -31,6 +37,7 @@ pub struct ChartAppConfig {
     pub down_color: [f32; 4],
     pub initial_bars_visible: Option<f64>,
     pub initial_from: Option<f64>,
+    pub title: Option<String>,
 }
 
 impl Default for ChartAppConfig {
@@ -81,6 +88,7 @@ impl Default for ChartAppConfig {
             down_color: [0.937, 0.325, 0.314, 1.0],         // #ef5350
             initial_bars_visible: None,
             initial_from: None,
+            title: None,
         }
     }
 }
@@ -110,6 +118,7 @@ pub struct ChartAppState {
     pub prev_y_max: f64,
     pub prev_phys_h: u32,
     pub prev_grid_y: Vec<f32>,
+    pub stream_gpu_sync: bool,
 }
 
 /// Macro that connects full chart interaction (panning, wheel zoom, tick generation,
@@ -233,6 +242,7 @@ macro_rules! attach_chart_controller {
             prev_y_max: f64::NAN,
             prev_phys_h: 0,
             prev_grid_y: Vec::new(),
+            stream_gpu_sync: false,
         }));
 
         let renderer_slot: Rc<RefCell<Option<ChartRenderer>>> = Rc::new(RefCell::new(None));
@@ -730,8 +740,10 @@ macro_rules! attach_chart_controller {
                         let phys_w = ((logical_w as f64) * (dpr as f64)).round() as u32;
                         let phys_h = ((logical_h as f64) * (dpr as f64)).round() as u32;
 
-                        let (view_params, needs_resize, should_render) = {
+                        let (view_params, needs_resize, should_render, stream_sync) = {
                             let mut st = st_rc.borrow_mut();
+                            let stream_sync = st.stream_gpu_sync;
+                            st.stream_gpu_sync = false;
                             let (cur_w, cur_h) = {
                                 let r_slot = r_rc.borrow();
                                 r_slot.as_ref().map(|r| (r.plot_width(), r.plot_height())).unwrap_or((0, 0))
@@ -1005,11 +1017,32 @@ macro_rules! attach_chart_controller {
                                 show_markers: true,
                             };
 
-                            (view_params, needs_resize, should_render)
+                            (view_params, needs_resize, should_render, stream_sync)
                         };
 
                         let mut r_slot = r_rc.borrow_mut();
                         let Some(ref mut renderer) = *r_slot else { return };
+
+                        if stream_sync {
+                            let st = st_rc.borrow();
+                            let count = st.store.count();
+                            renderer.upload_all(&st.store.ohlc, count);
+                            renderer.upload_volume(&st.store.volume_instances, count);
+                            for ind in &st.store.indicators {
+                                let rel_vals = st.store.get_indicator_relative_f32(ind);
+                                renderer.upload_indicator(
+                                    &ind.id,
+                                    ind.color,
+                                    ind.line_width,
+                                    &rel_vals,
+                                    ind.values.len(),
+                                );
+                            }
+                            let marker_instances = st.store.get_markers_gpu_instances();
+                            if !marker_instances.is_empty() {
+                                renderer.upload_markers(&marker_instances);
+                            }
+                        }
 
                         if needs_resize {
                             renderer.resize(phys_w, phys_h);
@@ -1039,18 +1072,80 @@ macro_rules! attach_chart_controller {
                 eprintln!("Failed to set rendering notifier: {:?}", e);
             }
         }
+        state
     }};
 }
 
 pub fn run_chart_app(config: ChartAppConfig) -> Result<(), slint::PlatformError> {
+    run_chart_app_with_stream(config, None, false)
+}
+
+pub fn run_chart_app_with_stream(
+    config: ChartAppConfig,
+    stream_rx: Option<std::sync::mpsc::Receiver<stream::StreamEvent>>,
+    quiet: bool,
+) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    attach_chart_controller!(&ui, &config);
+    if let Some(ref title) = config.title {
+        ui.set_window_title(title.clone().into());
+    }
+    let state = attach_chart_controller!(&ui, &config);
+
+    // Note: attach_chart_controller! binds `state` locally, so for live stdin streaming
+    // we poll `stream_rx` on a 16ms Slint timer if provided.
+    let _stream_timer = if let Some(rx) = stream_rx {
+        let timer = slint::Timer::default();
+        let ui_weak = ui.as_weak();
+        let st_rc = std::rc::Rc::clone(&state);
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(16),
+            move || {
+                let mut batch = stream::StreamBatchResult::default();
+                let mut any = false;
+                {
+                    let mut st = st_rc.borrow_mut();
+                    while let Ok(ev) = rx.try_recv() {
+                        stream::apply_stream_event(&mut st.store, ev, quiet, &mut batch);
+                        any = true;
+                    }
+                    if any {
+                        let count = st.store.count();
+                        st.viewport.set_total_bars(count);
+                        if batch.candle_appended {
+                            let bars_vis = st.viewport.bars_visible;
+                            let from = (count as f64 - bars_vis).max(0.0);
+                            st.viewport.set_visible_range(from, from + bars_vis);
+                        }
+                        if matches!(st.viewport.y_mode, ViewportMode::Auto) {
+                            let (min_p, max_p) = st.store.get_visible_min_max(
+                                st.viewport.from_index,
+                                st.viewport.from_index + st.viewport.bars_visible,
+                            );
+                            st.viewport.update_auto_y(min_p, max_p, true);
+                        }
+                        st.stream_gpu_sync = true;
+                        st.chart_dirty = true;
+                    }
+                }
+                if any {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.window().request_redraw();
+                    }
+                }
+            },
+        );
+        Some(timer)
+    } else {
+        None
+    };
+
     ui.run()
 }
 
 pub fn run_dashboard_app(config: ChartAppConfig) -> Result<(), slint::PlatformError> {
     let ui = DashboardWindow::new()?;
-    attach_chart_controller!(&ui, &config);
+    let _state = attach_chart_controller!(&ui, &config);
     ui.run()
 }
 

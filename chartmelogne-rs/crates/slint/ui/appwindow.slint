@@ -2,7 +2,8 @@ import { ChartWidget, IndicatorUi, PriceTickUi, TimeTickUi } from "chart_widget.
 export { IndicatorUi, PriceTickUi, TimeTickUi }
 
 export component AppWindow inherits Window {
-    title: "ChartMelogne - Rust + wgpu 30";
+    in-out property <string> window_title: "ChartMelogne - Rust + wgpu 30";
+    title: root.window_title;
     min-width: 900px;
     min-height: 550px;
     default-font-family: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
