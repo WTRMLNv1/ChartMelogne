@@ -429,6 +429,8 @@ export component ChartWidget inherits Rectangle {
             if root.show_tooltip && root.tooltip_visible : Rectangle {
                 x: root.tooltip_x;
                 y: root.tooltip_y;
+                width: tooltip_layout.preferred-width;
+                height: tooltip_layout.preferred-height;
                 background: root.tooltip_bg;
                 border-color: root.tooltip_border_color;
                 border-width: root.tooltip_border_width;
@@ -436,7 +438,7 @@ export component ChartWidget inherits Rectangle {
                 drop-shadow-blur: 10px;
                 drop-shadow-color: #00000055;
 
-                VerticalLayout {
+                tooltip_layout := VerticalLayout {
                     padding-left: root.tooltip_padding_x;
                     padding-right: root.tooltip_padding_x;
                     padding-top: root.tooltip_padding_y;
