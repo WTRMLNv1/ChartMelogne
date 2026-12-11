@@ -435,6 +435,15 @@ let bar_idx = store.resolve_marker_bar_index(&marker);
 
 // Convert to packed GPU instances with stacking indices (48 bytes per marker)
 let gpu_instances: Vec<MarkerGpuInstance> = store.get_markers_gpu_instances();
+
+// Spatial hit-testing (zero per-frame allocation; DPI-scaled radius; ties go to most recent)
+store.ensure_marker_index();
+let hit: Option<MarkerHit> = store.hit_test_marker(
+    cursor_x, cursor_y, from_index, bars_visible, y_min, y_max, plot_w, plot_h, dpr, 12.0,
+);
+
+// Edge-aware tooltip placement inside chart rect
+let pos = compute_tooltip_placement(anchor_x, anchor_y, tip_w, tip_h, plot_w, plot_h, 10.0, 6.0);
 ```
 
 

@@ -1,4 +1,4 @@
-# ChartMelogne v1.1 Documentation
+# ChartMelogne v1.2 Documentation
 
 **ChartMelogne** is a high-performance, GPU-accelerated financial charting engine available in two synchronized implementations:
 1. **TypeScript Web (`chartmln`)**: Zero-dependency library for browser and Electron apps using WebGL2 and Canvas2D.

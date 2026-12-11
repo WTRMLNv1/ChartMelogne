@@ -1,6 +1,6 @@
-# ChartMelogne v1.1
+# ChartMelogne v1.2
 
-[![Version: v1.1.0](https://img.shields.io/badge/Version-1.1.0-blue.svg)]()
+[![Version: v1.2.0](https://img.shields.io/badge/Version-1.2.0-blue.svg)]()
 [![License: WTRMLN Non-Commercial v1.0](https://img.shields.io/badge/License-WTRMLN_Non--Commercial_v1.0-blue.svg)](LICENSE)
 [![WebGL2](https://img.shields.io/badge/WebGL2-Enabled-success.svg)](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext)
 [![wgpu 30](https://img.shields.io/badge/wgpu-30-orange.svg)](https://github.com/gfx-rs/wgpu)
@@ -19,7 +19,7 @@ Renders **450,000+ candlestick bars at a locked 60 FPS** on standard integrated 
 - **Multiple Chart Types**: Candlestick (12 vertices/bar), Line, and Area (gradient fill) with instant runtime switching.
 - **Volume Histogram**: GPU-instanced volume bars with customizable height ratio, up/down coloring, and alpha blending.
 - **Host Technical Indicators**: Hardware-accelerated indicator lines (SMA, EMA, custom series) with NaN warmup tolerance and live HUD readouts.
-- **Visual Signal Markers**: Upward buy markers anchored below candle lows, downward sell markers above highs, multi-marker vertical stacking, and auto timestamp mapping.
+- **Visual Signal Markers**: Upward buy markers anchored below candle lows, downward sell markers above highs, multi-marker vertical stacking, auto timestamp mapping, plus (Rust) opaque marker IDs, structured host tooltips, zero-allocation spatial hit-testing, and hover/click callbacks.
 - **Interactive Navigation**: 2D panning, cursor-anchored horizontal zoom, Y-axis vertical zoom, and Auto/Manual Y-scale toggles.
 - **Rich Overlay**: Magnetic snapping crosshair, real-time axis badges, dashed last-price line, and header OHLCV bar.
 - **Calendar Time Axis**: Zero per-frame date allocation engine (`civilFromDays`) supporting Indian (375-bar), US (360-bar), and 24/7 crypto sessions.

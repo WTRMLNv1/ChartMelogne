@@ -59,6 +59,7 @@ Slint handles the windowing, event routing, and vector overlays (crosshairs, pri
 | **`allow_zoom`** | `bool` | `true` | **Optional.** Locks or unlocks mouse wheel and pinch-to-zoom. |
 | **`allow_pan`** | `bool` | `true` | **Optional.** Locks or unlocks click-and-drag panning. |
 | **`show_crosshair`** | `bool` | `true` | **Optional.** Toggles cursor crosshair lines and axis badges when hovering on chart. |
+| **`show_tooltip`** | `bool` | `true` | **Optional.** Toggles the built-in marker tooltip independently of the crosshair. Hover events still fire when `false`. |
 | **`show_menu_button`**| `bool`| `true` | **Optional.** Toggles the built-in 3-dot options menu (turn off if your host window has its own toolbar). |
 | **`show_navigation_controls`**| `bool`| `true` | **Optional.** Toggles the bottom-left floating quick-navigation toolbar (zoom +/-, reset, latest, visible bars badge). |
 | **`show_hud`** | `bool` | `true` | **Optional.** Toggles top-left OHLCV badges on cursor hover. |
@@ -184,6 +185,11 @@ The `ChartWidget` exposes declarative callbacks that your host application or cu
 | `set_visible_bars(bars)`| `callback(float)` | Sets exact number of visible bars, keeping right edge anchored. |
 | `set_visible_range(from, to)` | `callback(float, float)` | Sets explicit visible range `[from, to]`. |
 | `set_from_index(from)` | `callback(float)` | Pans viewport so that leftmost visible bar is at `from`. |
+| `marker_hovered(id)` | `callback(string)` | Emits the hovered marker's opaque `id` (or `""` on leave). |
+| `marker_clicked(id)` | `callback(string)` | Emits the clicked marker's opaque `id`. |
+| `pointer_position_changed(x, y)` | `callback(length, length)` | Emits pointer position in chart-rect coordinates. |
+| `visible_range_changed(from, to)` | `callback(float, float)` | Emits bar-index visible range on user pan/zoom or `set_visible_range`. |
+| `visible_time_range_changed(t0, t1)` | `callback(float, float)` | Emits visible `[start_ms, end_ms]` timestamp range on user pan/zoom. |
 
 All callbacks automatically clamp within valid ranges, update Auto-Y scaling, sync `visible_bars`, `visible_from`, `visible_to`, and `visible_range_str`, and trigger a redraw.
 
