@@ -1,6 +1,28 @@
 export { Chart, createChart } from './chart.js';
 export { CandleSeries } from './series/candle-series.js';
 export { CandleStore, validateCandleData } from './data/candle-store.js';
+export {
+  algoPaletteColor,
+  appendSeriesValue,
+  applyStreamEvent,
+  parseCandlesCsv,
+  parseManifestToml,
+  parseMarkerKind,
+  parseMarkersCsv,
+  parseNdjsonLine,
+  parseRawBinaryCandles,
+  parseSeriesCsv,
+  parseSeriesSpec,
+  parseTimestampMs,
+  RAW_HEADER_SIZE,
+  RAW_MAGIC,
+  type Manifest,
+  type SeriesKind,
+  type SeriesPane,
+  type SeriesSpec,
+  type StreamBatchResult,
+  type StreamEvent,
+} from './data/loaders.js';
 export { generateSyntheticCandles, createRng, computeSMA, computeEMA } from './data/synthetic.js';
 export { naiveDecimate, type DecimatedCandle } from './data/naive-decimator.js';
 export { Canvas2dReferenceRenderer, type Canvas2dRenderParams } from './render/canvas2d-reference-renderer.js';
