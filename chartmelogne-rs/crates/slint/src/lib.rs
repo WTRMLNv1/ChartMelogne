@@ -5,12 +5,16 @@ pub mod screenshot;
 pub mod stream;
 
 pub use chartmelogne_core::{
-    candle_store::CandleStore,
+    candle_store::{CandleStore, MarkerHit},
     format::{format_volume, to_fixed},
     price_axis::{generate_price_ticks_into, PriceTickOptions},
     synthetic::{compute_ema, compute_sma, generate_synthetic_candles, SyntheticDataOptions},
     time_axis::{TimeAxis, TimeAxisOptions},
-    types::{CandleData, ChartMarker, ChartType, HostIndicator, MarkerDirection, ViewportMode},
+    tooltip::{compute_tooltip_placement, TooltipPlacement},
+    types::{
+        CandleData, ChartMarker, ChartType, HostIndicator, MarkerDirection, MarkerTooltip,
+        TooltipRow, TooltipTheme, TooltipTone, ViewportMode,
+    },
     viewport::Viewport,
 };
 pub use chartmelogne_render::{ChartRenderer, ViewParams};
@@ -25,6 +29,7 @@ pub struct ChartAppConfig {
     pub allow_zoom: bool,
     pub allow_pan: bool,
     pub show_crosshair: bool,
+    pub show_tooltip: bool,
     pub show_axes: bool,
     pub chart_type: ChartType,
     pub show_volume: bool,
@@ -32,6 +37,8 @@ pub struct ChartAppConfig {
     pub indicators: Vec<HostIndicator>,
     pub show_markers: bool,
     pub markers: Vec<ChartMarker>,
+    pub tooltip_theme: TooltipTheme,
+    pub marker_hit_radius_px: f32,
     pub background_color: [f32; 4],
     pub up_color: [f32; 4],
     pub down_color: [f32; 4],
@@ -76,6 +83,7 @@ impl Default for ChartAppConfig {
             allow_zoom: true,
             allow_pan: true,
             show_crosshair: true,
+            show_tooltip: true,
             show_axes: true,
             chart_type: ChartType::Candlestick,
             show_volume: true,
@@ -83,6 +91,8 @@ impl Default for ChartAppConfig {
             indicators,
             show_markers: true,
             markers,
+            tooltip_theme: TooltipTheme::default(),
+            marker_hit_radius_px: 12.0,
             background_color: [0.0745, 0.0902, 0.1333, 1.0], // #131722
             up_color: [0.0314, 0.600, 0.506, 1.0],           // #089981
             down_color: [0.937, 0.325, 0.314, 1.0],         // #ef5350
@@ -106,10 +116,19 @@ pub struct ChartAppState {
     pub allow_zoom: bool,
     pub allow_pan: bool,
     pub show_crosshair: bool,
+    pub show_tooltip: bool,
     pub show_axes: bool,
     pub chart_type: ChartType,
     pub show_volume: bool,
     pub show_indicators: bool,
+    pub tooltip_theme: TooltipTheme,
+    pub marker_hit_radius_px: f32,
+    pub hovered_marker_pos: Option<usize>,
+    pub hovered_marker_id: Option<String>,
+    pub drag_start_x: f32,
+    pub drag_start_y: f32,
+    pub last_emitted_from: f64,
+    pub last_emitted_to: f64,
     pub background_color: [f32; 4],
     pub up_color: [f32; 4],
     pub down_color: [f32; 4],
@@ -121,6 +140,52 @@ pub struct ChartAppState {
     pub stream_gpu_sync: bool,
 }
 
+impl ChartAppState {
+    pub fn set_visible_range(&mut self, start: f64, end: f64) {
+        let from_clamped = start.max(0.0);
+        let to_clamped = end.max(from_clamped + 5.0);
+        self.viewport.set_visible_range(from_clamped, to_clamped);
+        if self.viewport.y_mode == ViewportMode::Auto {
+            let (min_p, max_p) = self.store.get_visible_min_max(
+                self.viewport.from_index,
+                self.viewport.from_index + self.viewport.bars_visible,
+            );
+            self.viewport.update_auto_y(min_p, max_p, true);
+        }
+        self.chart_dirty = true;
+    }
+
+    pub fn get_visible_range(&self) -> (f64, f64) {
+        (
+            self.viewport.from_index,
+            self.viewport.from_index + self.viewport.bars_visible,
+        )
+    }
+
+    pub fn get_visible_time_range(&self) -> (f64, f64) {
+        let count = self.store.count();
+        if count == 0 {
+            return (0.0, 0.0);
+        }
+        let i0 = (self.viewport.from_index.floor().max(0.0) as usize).min(count - 1);
+        let i1 = ((self.viewport.from_index + self.viewport.bars_visible)
+            .ceil()
+            .max(0.0) as usize)
+            .min(count - 1);
+        (self.store.time[i0], self.store.time[i1])
+    }
+}
+
+#[inline]
+pub fn rgba_to_slint_color(c: [f32; 4]) -> slint::Color {
+    slint::Color::from_argb_u8(
+        (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
 /// Macro that connects full chart interaction (panning, wheel zoom, tick generation,
 /// cursor crosshair, host-provided indicators, and wgpu 30 rendering loop) to any Slint window
 /// or component exposing the ChartWidget property and callback interface.
@@ -130,10 +195,10 @@ macro_rules! attach_chart_controller {
         use std::cell::RefCell;
         use std::rc::Rc;
         use $crate::{
-            format_volume, generate_price_ticks_into, to_fixed,
-            CandleStore, ChartAppState, ChartRenderer, IndicatorUi, ModelRc,
-            PriceTickOptions, PriceTickUi, TimeAxis, TimeAxisOptions,
-            TimeTickUi, VecModel, ViewParams, Viewport, ViewportMode,
+            compute_tooltip_placement, format_volume, generate_price_ticks_into,
+            rgba_to_slint_color, to_fixed, CandleStore, ChartAppState, ChartRenderer,
+            IndicatorUi, ModelRc, PriceTickOptions, PriceTickUi, TimeAxis, TimeAxisOptions,
+            TimeTickUi, TooltipRowUi, TooltipTone, VecModel, ViewParams, Viewport, ViewportMode,
         };
         use $crate::wgpu;
 
@@ -143,10 +208,29 @@ macro_rules! attach_chart_controller {
         ui.set_allow_zoom(config.allow_zoom);
         ui.set_allow_pan(config.allow_pan);
         ui.set_show_crosshair(config.show_crosshair);
+        ui.set_show_tooltip(config.show_tooltip);
         ui.set_show_axes(config.show_axes);
         ui.set_chart_type(config.chart_type.to_string().into());
         ui.set_show_volume(config.show_volume);
         ui.set_show_indicators(config.show_indicators);
+
+        let tt = &config.tooltip_theme;
+        ui.set_tooltip_bg(rgba_to_slint_color(tt.background));
+        ui.set_tooltip_border_color(rgba_to_slint_color(tt.border_color));
+        ui.set_tooltip_border_width(tt.border_width);
+        ui.set_tooltip_radius(tt.border_radius);
+        ui.set_tooltip_padding_x(tt.padding_x);
+        ui.set_tooltip_padding_y(tt.padding_y);
+        ui.set_tooltip_title_color(rgba_to_slint_color(tt.title_color));
+        ui.set_tooltip_label_color(rgba_to_slint_color(tt.label_color));
+        ui.set_tooltip_neutral_color(rgba_to_slint_color(tt.neutral_color));
+        ui.set_tooltip_positive_color(rgba_to_slint_color(tt.positive_color));
+        ui.set_tooltip_negative_color(rgba_to_slint_color(tt.negative_color));
+        ui.set_tooltip_title_font_size(tt.title_font_size);
+        ui.set_tooltip_label_font_size(tt.label_font_size);
+        ui.set_tooltip_value_font_size(tt.value_font_size);
+        ui.set_tooltip_label_font_family(tt.label_font_family.clone().into());
+        ui.set_tooltip_value_font_family(tt.value_font_family.clone().into());
 
         let up_slint_color = slint::Color::from_argb_u8(
             (config.up_color[3].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -183,6 +267,7 @@ macro_rules! attach_chart_controller {
         for m in &config.markers {
             store.add_marker(m.clone());
         }
+        store.ensure_marker_index();
 
         let mut viewport = Viewport::new(chartmelogne_core::viewport::ViewportOptions::default());
         viewport.set_total_bars(count);
@@ -217,6 +302,8 @@ macro_rules! attach_chart_controller {
             ..Default::default()
         });
 
+        let init_from = viewport.from_index;
+        let init_to = viewport.from_index + viewport.bars_visible;
         let state = Rc::new(RefCell::new(ChartAppState {
             store,
             viewport,
@@ -230,10 +317,19 @@ macro_rules! attach_chart_controller {
             allow_zoom: config.allow_zoom,
             allow_pan: config.allow_pan,
             show_crosshair: config.show_crosshair,
+            show_tooltip: config.show_tooltip,
             show_axes: config.show_axes,
             chart_type: config.chart_type,
             show_volume: config.show_volume,
             show_indicators: config.show_indicators,
+            tooltip_theme: config.tooltip_theme.clone(),
+            marker_hit_radius_px: config.marker_hit_radius_px,
+            hovered_marker_pos: None,
+            hovered_marker_id: None,
+            drag_start_x: 0.0,
+            drag_start_y: 0.0,
+            last_emitted_from: init_from,
+            last_emitted_to: init_to,
             background_color: config.background_color,
             up_color: config.up_color,
             down_color: config.down_color,
@@ -253,6 +349,8 @@ macro_rules! attach_chart_controller {
             ui.on_drag_started(move |x, y| {
                 let mut st = st_rc.borrow_mut();
                 st.is_dragging = true;
+                st.drag_start_x = x;
+                st.drag_start_y = y;
                 st.last_drag_x = x;
                 st.last_drag_y = y;
                 st.crosshair_active = true;
@@ -285,6 +383,15 @@ macro_rules! attach_chart_controller {
                                 st.viewport.pan_y_by_pixels((dy as f64) * (dpr as f64));
                             }
 
+                            let (vf, vt) = st.get_visible_range();
+                            if (vf - st.last_emitted_from).abs() > 1e-6 || (vt - st.last_emitted_to).abs() > 1e-6 {
+                                st.last_emitted_from = vf;
+                                st.last_emitted_to = vt;
+                                let (t0, t1) = st.get_visible_time_range();
+                                ui.invoke_visible_range_changed(vf as f32, vt as f32);
+                                ui.invoke_visible_time_range_changed(t0 as f32, t1 as f32);
+                            }
+
                             st.chart_dirty = true;
                             ui.window().request_redraw();
                         }
@@ -295,12 +402,33 @@ macro_rules! attach_chart_controller {
             });
         }
 
-        // 3. Drag Ended
+        // 3. Drag Ended (also detects marker click when drag distance <= 4px)
         {
             let st_rc = Rc::clone(&state);
+            let ui_handle = ui.as_weak();
             ui.on_drag_ended(move || {
                 let mut st = st_rc.borrow_mut();
                 st.is_dragging = false;
+                let dist = (st.last_drag_x - st.drag_start_x).hypot(st.last_drag_y - st.drag_start_y);
+                if dist <= 4.0 {
+                    if let Some(ui) = ui_handle.upgrade() {
+                        let dpr = ui.window().scale_factor();
+                        let plot_w = ui.get_plot_width();
+                        let plot_h = ui.get_plot_height();
+                        let cx = st.last_drag_x;
+                        let cy = st.last_drag_y;
+                        let vf = st.viewport.from_index;
+                        let bv = st.viewport.bars_visible;
+                        let ym = st.viewport.y_min;
+                        let yx = st.viewport.y_max;
+                        let rad = st.marker_hit_radius_px;
+                        if let Some(hit) = st.store.hit_test_marker(cx, cy, vf, bv, ym, yx, plot_w, plot_h, dpr, rad) {
+                            if let Some(id) = st.store.markers[hit.marker_index].id.clone() {
+                                ui.invoke_marker_clicked(id.into());
+                            }
+                        }
+                    }
+                }
             });
         }
 
@@ -319,6 +447,14 @@ macro_rules! attach_chart_controller {
                     let zoom_factor = (-clamped_delta * 0.0018).exp();
                     let cursor_px = (cursor_x as f64) * (dpr as f64);
                     st.viewport.zoom_at(cursor_px, zoom_factor);
+                    let (vf, vt) = st.get_visible_range();
+                    if (vf - st.last_emitted_from).abs() > 1e-6 || (vt - st.last_emitted_to).abs() > 1e-6 {
+                        st.last_emitted_from = vf;
+                        st.last_emitted_to = vt;
+                        let (t0, t1) = st.get_visible_time_range();
+                        ui.invoke_visible_range_changed(vf as f32, vt as f32);
+                        ui.invoke_visible_time_range_changed(t0 as f32, t1 as f32);
+                    }
                     st.chart_dirty = true;
                     ui.window().request_redraw();
                 }
@@ -465,18 +601,99 @@ macro_rules! attach_chart_controller {
             });
         }
 
-        // 12. Pointer Moved (Crosshair & Hover)
+        // 12. Pointer Moved (Crosshair, Marker Hit-Test, Tooltip, Host Events)
         {
             let st_rc = Rc::clone(&state);
             let ui_handle = ui.as_weak();
             ui.on_pointer_moved(move |x, y| {
                 let mut st = st_rc.borrow_mut();
-                st.crosshair_active = true;
+                st.crosshair_active = st.show_crosshair;
                 st.crosshair_screen_x = x;
                 st.crosshair_screen_y = y;
 
                 if let Some(ui) = ui_handle.upgrade() {
-                    ui.window().request_redraw();
+                    ui.invoke_pointer_position_changed(x, y);
+
+                    let dpr = ui.window().scale_factor();
+                    let plot_w = ui.get_plot_width();
+                    let plot_h = ui.get_plot_height();
+                    let vf = st.viewport.from_index;
+                    let bv = st.viewport.bars_visible;
+                    let ym = st.viewport.y_min;
+                    let yx = st.viewport.y_max;
+                    let rad = st.marker_hit_radius_px;
+
+                    let hit = st.store.hit_test_marker(x, y, vf, bv, ym, yx, plot_w, plot_h, dpr, rad);
+                    let new_pos = hit.map(|h| h.marker_index);
+
+                    if new_pos != st.hovered_marker_pos {
+                        st.hovered_marker_pos = new_pos;
+                        let new_id = new_pos.and_then(|idx| st.store.markers[idx].id.clone());
+                        if new_id != st.hovered_marker_id {
+                            st.hovered_marker_id = new_id.clone();
+                            ui.invoke_marker_hovered(new_id.unwrap_or_default().into());
+                        }
+
+                        if st.show_tooltip {
+                            if let (Some(h), Some(idx)) = (hit, new_pos) {
+                                let marker = &st.store.markers[idx];
+                                if let Some(ref payload) = marker.tooltip {
+                                    let tt = &st.tooltip_theme;
+                                    let max_chars = payload
+                                        .rows
+                                        .iter()
+                                        .map(|r| r.label.len() + r.value.len() + 3)
+                                        .chain(std::iter::once(payload.title.len()))
+                                        .max()
+                                        .unwrap_or(10);
+                                    let est_w = (max_chars as f32 * tt.value_font_size * 0.62 + tt.padding_x * 2.0 + 16.0).max(120.0);
+                                    let title_h = if payload.title.is_empty() { 0.0 } else { tt.title_font_size + 8.0 };
+                                    let rows_h = payload.rows.len() as f32 * (tt.label_font_size.max(tt.value_font_size) + 6.0);
+                                    let est_h = tt.padding_y * 2.0 + title_h + rows_h;
+
+                                    let pos = compute_tooltip_placement(
+                                        h.center_x_logical,
+                                        h.center_y_logical,
+                                        est_w,
+                                        est_h,
+                                        plot_w,
+                                        plot_h,
+                                        10.0,
+                                        6.0,
+                                    );
+
+                                    let mut ui_rows = Vec::with_capacity(payload.rows.len());
+                                    for r in &payload.rows {
+                                        let col = match r.tone {
+                                            TooltipTone::Neutral => tt.neutral_color,
+                                            TooltipTone::Positive => tt.positive_color,
+                                            TooltipTone::Negative => tt.negative_color,
+                                        };
+                                        ui_rows.push(TooltipRowUi {
+                                            label: r.label.clone().into(),
+                                            value: r.value.clone().into(),
+                                            value_color: rgba_to_slint_color(col),
+                                        });
+                                    }
+                                    ui.set_tooltip_x(pos.x);
+                                    ui.set_tooltip_y(pos.y);
+                                    ui.set_tooltip_title(payload.title.clone().into());
+                                    ui.set_tooltip_rows(ModelRc::new(VecModel::from(ui_rows)));
+                                    ui.set_tooltip_visible(true);
+                                } else {
+                                    ui.set_tooltip_visible(false);
+                                }
+                            } else {
+                                ui.set_tooltip_visible(false);
+                            }
+                        } else {
+                            ui.set_tooltip_visible(false);
+                        }
+                    }
+
+                    if st.show_crosshair {
+                        ui.window().request_redraw();
+                    }
                 }
             });
         }
@@ -488,7 +705,13 @@ macro_rules! attach_chart_controller {
             ui.on_pointer_left(move || {
                 let mut st = st_rc.borrow_mut();
                 st.crosshair_active = false;
+                st.hovered_marker_pos = None;
+                let had_id = st.hovered_marker_id.take().is_some();
                 if let Some(ui) = ui_handle.upgrade() {
+                    if had_id {
+                        ui.invoke_marker_hovered("".into());
+                    }
+                    ui.set_tooltip_visible(false);
                     ui.set_crosshair_active(false);
                     ui.set_hud_active(false);
                     ui.window().request_redraw();
@@ -656,17 +879,20 @@ macro_rules! attach_chart_controller {
             let ui_handle = ui.as_weak();
             ui.on_set_visible_range(move |from, to| {
                 let mut st = st_rc.borrow_mut();
-                let from_clamped = (from as f64).max(0.0);
-                let to_clamped = (to as f64).max(from_clamped + 5.0);
-                st.viewport.set_visible_range(from_clamped, to_clamped);
-                let (min_p, max_p) = st.store.get_visible_min_max(st.viewport.from_index, st.viewport.from_index + st.viewport.bars_visible);
-                st.viewport.update_auto_y(min_p, max_p, true);
-                st.chart_dirty = true;
+                st.set_visible_range(from as f64, to as f64);
+                let (vf, vt) = st.get_visible_range();
                 if let Some(ui) = ui_handle.upgrade() {
                     ui.set_visible_bars(st.viewport.bars_visible as f32);
-                    ui.set_visible_from(st.viewport.from_index as f32);
-                    ui.set_visible_to((st.viewport.from_index + st.viewport.bars_visible) as f32);
+                    ui.set_visible_from(vf as f32);
+                    ui.set_visible_to(vt as f32);
                     ui.set_visible_range_str(format!("{} bars", st.viewport.bars_visible.round() as usize).into());
+                    if (vf - st.last_emitted_from).abs() > 1e-6 || (vt - st.last_emitted_to).abs() > 1e-6 {
+                        st.last_emitted_from = vf;
+                        st.last_emitted_to = vt;
+                        let (t0, t1) = st.get_visible_time_range();
+                        ui.invoke_visible_range_changed(vf as f32, vt as f32);
+                        ui.invoke_visible_time_range_changed(t0 as f32, t1 as f32);
+                    }
                     ui.window().request_redraw();
                 }
             });

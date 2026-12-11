@@ -218,32 +218,128 @@ pub enum MarkerDirection {
 pub const DEFAULT_MARKER_UP_COLOR: [f32; 4] = [0.149, 0.651, 0.604, 1.0]; // Emerald Green (#26a69a)
 pub const DEFAULT_MARKER_DOWN_COLOR: [f32; 4] = [0.937, 0.325, 0.314, 1.0]; // Coral Red (#ef5350)
 
-/// A visual signal or trade marker placed at a specific candle index or timestamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TooltipTone {
+    #[default]
+    Neutral,
+    Positive,
+    Negative,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TooltipRow {
+    pub label: String,
+    pub value: String,
+    pub tone: TooltipTone,
+}
+
+impl TooltipRow {
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+            tone: TooltipTone::Neutral,
+        }
+    }
+
+    pub fn with_tone(mut self, tone: TooltipTone) -> Self {
+        self.tone = tone;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct MarkerTooltip {
+    pub title: String,
+    pub rows: Vec<TooltipRow>,
+}
+
+impl MarkerTooltip {
+    pub fn new(title: impl Into<String>, rows: Vec<TooltipRow>) -> Self {
+        Self {
+            title: title.into(),
+            rows,
+        }
+    }
+}
+
+/// Fully host-configurable theme for the built-in marker tooltip.
+/// Font families are supplied by the host (empty string uses platform default).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TooltipTheme {
+    pub background: [f32; 4],
+    pub border_color: [f32; 4],
+    pub border_width: f32,
+    pub border_radius: f32,
+    pub padding_x: f32,
+    pub padding_y: f32,
+    pub title_color: [f32; 4],
+    pub label_color: [f32; 4],
+    pub neutral_color: [f32; 4],
+    pub positive_color: [f32; 4],
+    pub negative_color: [f32; 4],
+    pub title_font_size: f32,
+    pub label_font_size: f32,
+    pub value_font_size: f32,
+    pub label_font_family: String,
+    pub value_font_family: String,
+}
+
+impl Default for TooltipTheme {
+    fn default() -> Self {
+        Self {
+            background: [0.118, 0.133, 0.176, 0.96],    // #1e222df5
+            border_color: [0.212, 0.227, 0.271, 1.0],   // #363a45
+            border_width: 1.0,
+            border_radius: 6.0,
+            padding_x: 10.0,
+            padding_y: 8.0,
+            title_color: [0.898, 0.914, 0.941, 1.0],    // #e5e9f0
+            label_color: [0.549, 0.580, 0.651, 1.0],    // #8c94a6
+            neutral_color: [0.820, 0.831, 0.863, 1.0],  // #d1d4dc
+            positive_color: [0.149, 0.651, 0.604, 1.0], // #26a69a
+            negative_color: [0.937, 0.325, 0.314, 1.0], // #ef5350
+            title_font_size: 12.0,
+            label_font_size: 11.0,
+            value_font_size: 11.0,
+            label_font_family: String::new(),
+            value_font_family: String::new(),
+        }
+    }
+}
+
+/// A visual signal marker placed at a specific candle index or timestamp.
 /// Upwards triangles are placed a little bit below the LOW of the candle.
 /// Downwards triangles are placed a little bit above the HIGH of the candle.
 /// Multiple triangles on the same candle are stacked with space between them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChartMarker {
+    /// Host-supplied opaque identifier (used for hover/click events)
+    pub id: Option<String>,
     /// Candle index where the marker is placed (if pre-mapped by host)
     pub candle_index: Option<usize>,
     /// Timestamp in epoch seconds/ms (if time-based; auto-mapped to closest candle by store)
     pub time: Option<f64>,
-    /// Optional price level in currency units (e.g. fill/execution price)
+    /// Optional price level in currency units
     pub price: Option<f64>,
-    /// Up (triangle pointing up, green) or Down (triangle pointing down, red)
+    /// Up (triangle pointing up) or Down (triangle pointing down)
     pub direction: MarkerDirection,
     /// Optional RGBA color override. If None, Up defaults to green and Down defaults to red.
     pub color: Option<[f32; 4]>,
     /// Marker visual size in logical pixels (default: 10.0)
     pub size: f32,
-    /// Optional textual label/tag (e.g. "BUY", "SELL", order quantity)
+    /// Optional textual label/tag
     pub text: Option<String>,
+    /// Optional structured tooltip payload (title + N rows of label/value/tone)
+    pub tooltip: Option<MarkerTooltip>,
 }
 
 impl ChartMarker {
     /// Create a marker pre-mapped to a specific candle index
     pub fn new(candle_index: usize, direction: MarkerDirection) -> Self {
         Self {
+            id: None,
             candle_index: Some(candle_index),
             time: None,
             price: None,
@@ -251,12 +347,14 @@ impl ChartMarker {
             color: None,
             size: 10.0,
             text: None,
+            tooltip: None,
         }
     }
 
     /// Create a marker pre-mapped to a specific candle index and fill price
     pub fn new_with_price(candle_index: usize, price: f64, direction: MarkerDirection) -> Self {
         Self {
+            id: None,
             candle_index: Some(candle_index),
             time: None,
             price: Some(price),
@@ -264,12 +362,14 @@ impl ChartMarker {
             color: None,
             size: 10.0,
             text: None,
+            tooltip: None,
         }
     }
 
     /// Create a marker at a specific timestamp (auto-mapped to the closest candle bar)
     pub fn new_with_time(time: f64, direction: MarkerDirection) -> Self {
         Self {
+            id: None,
             candle_index: None,
             time: Some(time),
             price: None,
@@ -277,6 +377,7 @@ impl ChartMarker {
             color: None,
             size: 10.0,
             text: None,
+            tooltip: None,
         }
     }
 
@@ -353,6 +454,16 @@ impl ChartMarker {
 
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         self.text = Some(text.into());
+        self
+    }
+
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: MarkerTooltip) -> Self {
+        self.tooltip = Some(tooltip);
         self
     }
 

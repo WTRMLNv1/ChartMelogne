@@ -1,5 +1,5 @@
-import { ChartWidget, IndicatorUi, PriceTickUi, TimeTickUi } from "chart_widget.slint";
-export { IndicatorUi, PriceTickUi, TimeTickUi }
+import { ChartWidget, IndicatorUi, PriceTickUi, TimeTickUi, TooltipRowUi } from "chart_widget.slint";
+export { IndicatorUi, PriceTickUi, TimeTickUi, TooltipRowUi }
 
 export component AppWindow inherits Window {
     in-out property <string> window_title: "ChartMelogne - Rust + wgpu 30";
@@ -53,12 +53,34 @@ export component AppWindow inherits Window {
     in-out property <bool> allow_zoom <=> chart.allow_zoom;
     in-out property <bool> allow_pan <=> chart.allow_pan;
     in-out property <bool> show_crosshair <=> chart.show_crosshair;
+    in-out property <bool> show_tooltip <=> chart.show_tooltip;
     in-out property <bool> show_axes <=> chart.show_axes;
     in-out property <string> chart_type <=> chart.chart_type;
     in-out property <bool> show_volume <=> chart.show_volume;
     in-out property <bool> show_indicators <=> chart.show_indicators;
     in-out property <bool> show_markers <=> chart.show_markers;
     in-out property <[IndicatorUi]> indicators <=> chart.indicators;
+    in-out property <bool> tooltip_visible <=> chart.tooltip_visible;
+    in-out property <length> tooltip_x <=> chart.tooltip_x;
+    in-out property <length> tooltip_y <=> chart.tooltip_y;
+    in-out property <string> tooltip_title <=> chart.tooltip_title;
+    in-out property <[TooltipRowUi]> tooltip_rows <=> chart.tooltip_rows;
+    in-out property <color> tooltip_bg <=> chart.tooltip_bg;
+    in-out property <color> tooltip_border_color <=> chart.tooltip_border_color;
+    in-out property <length> tooltip_border_width <=> chart.tooltip_border_width;
+    in-out property <length> tooltip_radius <=> chart.tooltip_radius;
+    in-out property <length> tooltip_padding_x <=> chart.tooltip_padding_x;
+    in-out property <length> tooltip_padding_y <=> chart.tooltip_padding_y;
+    in-out property <color> tooltip_title_color <=> chart.tooltip_title_color;
+    in-out property <color> tooltip_label_color <=> chart.tooltip_label_color;
+    in-out property <color> tooltip_neutral_color <=> chart.tooltip_neutral_color;
+    in-out property <color> tooltip_positive_color <=> chart.tooltip_positive_color;
+    in-out property <color> tooltip_negative_color <=> chart.tooltip_negative_color;
+    in-out property <length> tooltip_title_font_size <=> chart.tooltip_title_font_size;
+    in-out property <length> tooltip_label_font_size <=> chart.tooltip_label_font_size;
+    in-out property <length> tooltip_value_font_size <=> chart.tooltip_value_font_size;
+    in-out property <string> tooltip_label_font_family <=> chart.tooltip_label_font_family;
+    in-out property <string> tooltip_value_font_family <=> chart.tooltip_value_font_family;
     in-out property <bool> menu_open <=> chart.menu_open;
 
     // Viewport Range & Zoom Level
@@ -97,6 +119,13 @@ export component AppWindow inherits Window {
     callback set_visible_range(float, float);
     callback set_from_index(float);
 
+    // Host Events (v1.2.0)
+    callback marker_hovered(string);
+    callback marker_clicked(string);
+    callback pointer_position_changed(length, length);
+    callback visible_range_changed(float, float);
+    callback visible_time_range_changed(float, float);
+
     // Embedded ChartWidget filling the entire window
     chart := ChartWidget {
         width: 100%;
@@ -127,6 +156,11 @@ export component AppWindow inherits Window {
         set_visible_bars(bars) => { root.set_visible_bars(bars); }
         set_visible_range(from, to) => { root.set_visible_range(from, to); }
         set_from_index(from) => { root.set_from_index(from); }
+        marker_hovered(id) => { root.marker_hovered(id); }
+        marker_clicked(id) => { root.marker_clicked(id); }
+        pointer_position_changed(x, y) => { root.pointer_position_changed(x, y); }
+        visible_range_changed(from, to) => { root.visible_range_changed(from, to); }
+        visible_time_range_changed(t0, t1) => { root.visible_time_range_changed(t0, t1); }
     }
 }
 
@@ -182,12 +216,34 @@ export component DashboardWindow inherits Window {
     in-out property <bool> allow_zoom <=> chart.allow_zoom;
     in-out property <bool> allow_pan <=> chart.allow_pan;
     in-out property <bool> show_crosshair <=> chart.show_crosshair;
+    in-out property <bool> show_tooltip <=> chart.show_tooltip;
     in-out property <bool> show_axes <=> chart.show_axes;
     in-out property <string> chart_type <=> chart.chart_type;
     in-out property <bool> show_volume <=> chart.show_volume;
     in-out property <bool> show_indicators <=> chart.show_indicators;
     in-out property <bool> show_markers <=> chart.show_markers;
     in-out property <[IndicatorUi]> indicators <=> chart.indicators;
+    in-out property <bool> tooltip_visible <=> chart.tooltip_visible;
+    in-out property <length> tooltip_x <=> chart.tooltip_x;
+    in-out property <length> tooltip_y <=> chart.tooltip_y;
+    in-out property <string> tooltip_title <=> chart.tooltip_title;
+    in-out property <[TooltipRowUi]> tooltip_rows <=> chart.tooltip_rows;
+    in-out property <color> tooltip_bg <=> chart.tooltip_bg;
+    in-out property <color> tooltip_border_color <=> chart.tooltip_border_color;
+    in-out property <length> tooltip_border_width <=> chart.tooltip_border_width;
+    in-out property <length> tooltip_radius <=> chart.tooltip_radius;
+    in-out property <length> tooltip_padding_x <=> chart.tooltip_padding_x;
+    in-out property <length> tooltip_padding_y <=> chart.tooltip_padding_y;
+    in-out property <color> tooltip_title_color <=> chart.tooltip_title_color;
+    in-out property <color> tooltip_label_color <=> chart.tooltip_label_color;
+    in-out property <color> tooltip_neutral_color <=> chart.tooltip_neutral_color;
+    in-out property <color> tooltip_positive_color <=> chart.tooltip_positive_color;
+    in-out property <color> tooltip_negative_color <=> chart.tooltip_negative_color;
+    in-out property <length> tooltip_title_font_size <=> chart.tooltip_title_font_size;
+    in-out property <length> tooltip_label_font_size <=> chart.tooltip_label_font_size;
+    in-out property <length> tooltip_value_font_size <=> chart.tooltip_value_font_size;
+    in-out property <string> tooltip_label_font_family <=> chart.tooltip_label_font_family;
+    in-out property <string> tooltip_value_font_family <=> chart.tooltip_value_font_family;
 
     // Viewport Range & Zoom Level
     in-out property <float> visible_bars <=> chart.visible_bars;
@@ -224,6 +280,13 @@ export component DashboardWindow inherits Window {
     callback set_visible_bars(float);
     callback set_visible_range(float, float);
     callback set_from_index(float);
+
+    // Host Events (v1.2.0)
+    callback marker_hovered(string);
+    callback marker_clicked(string);
+    callback pointer_position_changed(length, length);
+    callback visible_range_changed(float, float);
+    callback visible_time_range_changed(float, float);
 
     VerticalLayout {
         padding: 0px;

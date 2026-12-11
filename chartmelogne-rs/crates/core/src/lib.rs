@@ -3,6 +3,7 @@ pub mod format;
 pub mod price_axis;
 pub mod synthetic;
 pub mod time_axis;
+pub mod tooltip;
 pub mod types;
 pub mod viewport;
 
@@ -16,5 +17,6 @@ pub use synthetic::{
     compute_ema, compute_sma, generate_synthetic_candles, Mulberry32, SyntheticDataOptions,
 };
 pub use time_axis::{civil_from_days, TimeAxis, TimeAxisOptions};
+pub use tooltip::{compute_tooltip_placement, TooltipPlacement};
 pub use types::*;
 pub use viewport::{Viewport, ViewportOptions};

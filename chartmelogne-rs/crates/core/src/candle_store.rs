@@ -64,6 +64,23 @@ pub fn validate_candle_data(data: &CandleData, count: usize) -> Option<Validatio
     None
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IndexedMarker {
+    pub bar_index: usize,
+    pub marker_pos: usize,
+    pub y_rel: f32,
+    pub dir: MarkerDirection,
+    pub size: f32,
+    pub stack_index: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MarkerHit {
+    pub marker_index: usize,
+    pub center_x_logical: f32,
+    pub center_y_logical: f32,
+}
+
 pub struct CandleStore {
     capacity: usize,
     count: usize,
@@ -95,6 +112,8 @@ pub struct CandleStore {
     pub scratch_instance: [f32; 4],
     pub indicators: Vec<HostIndicator>,
     pub markers: Vec<ChartMarker>,
+    marker_index: Vec<IndexedMarker>,
+    marker_index_dirty: bool,
 }
 
 impl CandleStore {
@@ -128,6 +147,8 @@ impl CandleStore {
             scratch_instance: [0.0; 4],
             indicators: Vec::new(),
             markers: Vec::new(),
+            marker_index: Vec::new(),
+            marker_index_dirty: false,
         }
     }
 
@@ -207,16 +228,176 @@ impl CandleStore {
     /// Add a signal or event marker (e.g. Up/Buy or Down/Sell triangle) to the store
     pub fn add_marker(&mut self, marker: ChartMarker) {
         self.markers.push(marker);
+        self.marker_index_dirty = true;
     }
 
     /// Replace all markers in the store
     pub fn set_markers(&mut self, markers: Vec<ChartMarker>) {
         self.markers = markers;
+        self.marker_index_dirty = true;
     }
 
     /// Remove all markers from the store
     pub fn clear_markers(&mut self) {
         self.markers.clear();
+        self.marker_index.clear();
+        self.marker_index_dirty = false;
+    }
+
+    /// Rebuild the spatial marker index if dirty (called on marker changes or before hit-testing).
+    /// Idle cost when no markers exist or index is clean is zero.
+    pub fn ensure_marker_index(&mut self) {
+        if !self.marker_index_dirty {
+            return;
+        }
+        self.marker_index.clear();
+        if self.markers.is_empty() || self.count == 0 {
+            self.marker_index_dirty = false;
+            return;
+        }
+
+        self.marker_index.reserve(self.markers.len());
+        let mut stack_counts: std::collections::HashMap<(usize, u8), u32> =
+            std::collections::HashMap::new();
+
+        for (pos, m) in self.markers.iter().enumerate() {
+            let bar_idx = self.resolve_marker_bar_index(m).min(self.count - 1);
+            let dir_key = match m.direction {
+                MarkerDirection::Up => 0u8,
+                MarkerDirection::Down => 1u8,
+            };
+            let entry = stack_counts.entry((bar_idx, dir_key)).or_insert(0);
+            let stack_index = *entry as f32;
+            *entry += 1;
+
+            let y_rel = match m.direction {
+                MarkerDirection::Up => self.ohlc[bar_idx * 4 + 2],   // Low
+                MarkerDirection::Down => self.ohlc[bar_idx * 4 + 1], // High
+            };
+
+            self.marker_index.push(IndexedMarker {
+                bar_index: bar_idx,
+                marker_pos: pos,
+                y_rel,
+                dir: m.direction,
+                size: m.size,
+                stack_index,
+            });
+        }
+
+        self.marker_index
+            .sort_unstable_by(|a, b| a.bar_index.cmp(&b.bar_index).then_with(|| a.marker_pos.cmp(&b.marker_pos)));
+        self.marker_index_dirty = false;
+    }
+
+    /// Hit-test markers using the sorted spatial index with zero per-frame heap allocation.
+    ///
+    /// # Coordinate & DPI Rule
+    /// - `cursor_x_logical` / `cursor_y_logical` and `plot_w_logical` / `plot_h_logical` are in logical pixels.
+    /// - Internally converts to physical pixels using `dpr` so hit radius scales linearly with DPI
+    ///   (`hit_radius_phys = base_radius_logical * dpr`).
+    ///
+    /// # Overlap Rule
+    /// - Selects the **nearest** marker to the cursor within `max(hit_radius_phys, marker.size * dpr * 0.55)`.
+    /// - Exact distance ties (within `1e-3` physical px²) go to the **most recent** marker (highest insertion index).
+    pub fn hit_test_marker(
+        &mut self,
+        cursor_x_logical: f32,
+        cursor_y_logical: f32,
+        from_index: f64,
+        bars_visible: f64,
+        y_min: f64,
+        y_max: f64,
+        plot_w_logical: f32,
+        plot_h_logical: f32,
+        dpr: f32,
+        base_radius_logical: f32,
+    ) -> Option<MarkerHit> {
+        if self.markers.is_empty() || self.count == 0 || plot_w_logical <= 0.0 || plot_h_logical <= 0.0 {
+            return None;
+        }
+        if bars_visible <= 0.0 || (y_max - y_min).abs() < 1e-12 {
+            return None;
+        }
+
+        self.ensure_marker_index();
+        if self.marker_index.is_empty() {
+            return None;
+        }
+
+        let dpr = dpr.max(1.0);
+        let plot_w_phys = plot_w_logical * dpr;
+        let plot_h_phys = plot_h_logical * dpr;
+        let cursor_x_phys = cursor_x_logical * dpr;
+        let cursor_y_phys = cursor_y_logical * dpr;
+        let hit_radius_phys = base_radius_logical.max(1.0) * dpr;
+
+        let px_per_bar = plot_w_phys / (bars_visible as f32);
+        let y_offset = (y_min - self.base_price) as f32;
+        let y_scale = plot_h_phys / ((y_max - y_min) as f32);
+
+        // Search window in bar indices: cursor_x +/- (hit_radius_phys + max_half_marker_px)
+        let pad_px = hit_radius_phys + 32.0 * dpr;
+        let min_bar_f = (from_index as f32) + (cursor_x_phys - pad_px) / px_per_bar - 1.0;
+        let max_bar_f = (from_index as f32) + (cursor_x_phys + pad_px) / px_per_bar + 1.0;
+        if max_bar_f < 0.0 {
+            return None;
+        }
+        let min_bar = min_bar_f.max(0.0).floor() as usize;
+        let max_bar = (max_bar_f.ceil() as usize).min(self.count - 1);
+
+        let start = self.marker_index.partition_point(|e| e.bar_index < min_bar);
+        let end = self.marker_index.partition_point(|e| e.bar_index <= max_bar);
+
+        let margin = 4.0 * dpr;
+        let spacing = 2.5 * dpr;
+
+        let mut best: Option<(usize, f32, usize, f32, f32)> = None; // (marker_pos, dist_sq, pos, cx_phys, cy_phys)
+
+        for entry in &self.marker_index[start..end] {
+            let size_phys = entry.size * dpr;
+            let h = size_phys * 0.90;
+
+            let cx_phys = ((entry.bar_index as f32 + 0.5 - from_index as f32) * px_per_bar).floor() + 0.5;
+            let anchor_bottom_up = (entry.y_rel - y_offset) * y_scale;
+
+            let cy_bottom_up = match entry.dir {
+                MarkerDirection::Up => {
+                    anchor_bottom_up - margin - entry.stack_index * (h + spacing) - h * 0.5
+                }
+                MarkerDirection::Down => {
+                    anchor_bottom_up + margin + entry.stack_index * (h + spacing) + h * 0.5
+                }
+            };
+            let cy_phys = plot_h_phys - cy_bottom_up;
+
+            let dx = cursor_x_phys - cx_phys;
+            let dy = cursor_y_phys - cy_phys;
+            let dist_sq = dx * dx + dy * dy;
+
+            let eff_r = hit_radius_phys.max(size_phys * 0.55);
+            if dist_sq <= eff_r * eff_r {
+                let replace = match best {
+                    None => true,
+                    Some((_, best_dist_sq, best_pos, _, _)) => {
+                        if (dist_sq - best_dist_sq).abs() <= 1e-3 {
+                            entry.marker_pos > best_pos
+                        } else {
+                            dist_sq < best_dist_sq
+                        }
+                    }
+                };
+                if replace {
+                    best = Some((entry.marker_pos, dist_sq, entry.marker_pos, cx_phys, cy_phys));
+                }
+            }
+        }
+
+        best.map(|(marker_index, _, _, cx_phys, cy_phys)| MarkerHit {
+            marker_index,
+            center_x_logical: cx_phys / dpr,
+            center_y_logical: cy_phys / dpr,
+        })
     }
 
     /// Read-only access to all registered markers
@@ -503,6 +684,9 @@ impl CandleStore {
 
         self.day_count = days;
         self.last_local_day = prev_day;
+        if !self.markers.is_empty() {
+            self.marker_index_dirty = true;
+        }
 
         Ok(())
     }

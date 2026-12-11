@@ -14,6 +14,12 @@ export struct IndicatorUi {
     color: color,
 }
 
+export struct TooltipRowUi {
+    label: string,
+    value: string,
+    value_color: color,
+}
+
 component CheckboxMenuItem inherits Rectangle {
     in-out property <string> text;
     in-out property <bool> checked;
@@ -169,6 +175,7 @@ export component ChartWidget inherits Rectangle {
     in-out property <bool> allow_zoom: true;
     in-out property <bool> allow_pan: true;
     in-out property <bool> show_crosshair: true;
+    in-out property <bool> show_tooltip: true;
     in-out property <bool> show_axes: true;
     in-out property <string> chart_type: "candlestick";
     in-out property <bool> show_volume: true;
@@ -177,6 +184,29 @@ export component ChartWidget inherits Rectangle {
     in-out property <bool> show_menu_button: true;
     in-out property <bool> menu_open: false;
     in-out property <[IndicatorUi]> indicators: [];
+
+    // Built-in Marker Tooltip State & Theme (host-driven, no hardcoded fonts)
+    in-out property <bool> tooltip_visible: false;
+    in-out property <length> tooltip_x: 0px;
+    in-out property <length> tooltip_y: 0px;
+    in-out property <string> tooltip_title: "";
+    in-out property <[TooltipRowUi]> tooltip_rows: [];
+    in-out property <color> tooltip_bg: #1e222df5;
+    in-out property <color> tooltip_border_color: #363a45;
+    in-out property <length> tooltip_border_width: 1px;
+    in-out property <length> tooltip_radius: 6px;
+    in-out property <length> tooltip_padding_x: 10px;
+    in-out property <length> tooltip_padding_y: 8px;
+    in-out property <color> tooltip_title_color: #e5e9f0;
+    in-out property <color> tooltip_label_color: #8c94a6;
+    in-out property <color> tooltip_neutral_color: #d1d4dc;
+    in-out property <color> tooltip_positive_color: #26a69a;
+    in-out property <color> tooltip_negative_color: #ef5350;
+    in-out property <length> tooltip_title_font_size: 12px;
+    in-out property <length> tooltip_label_font_size: 11px;
+    in-out property <length> tooltip_value_font_size: 11px;
+    in-out property <string> tooltip_label_font_family: "";
+    in-out property <string> tooltip_value_font_family: "";
 
     // Viewport Range & Zoom Level
     in-out property <float> visible_bars: 300.0;
@@ -213,6 +243,13 @@ export component ChartWidget inherits Rectangle {
     callback set_visible_bars(float);
     callback set_visible_range(float, float);
     callback set_from_index(float);
+
+    // Host Events (v1.2.0)
+    callback marker_hovered(string);
+    callback marker_clicked(string);
+    callback pointer_position_changed(length, length);
+    callback visible_range_changed(float, float);
+    callback visible_time_range_changed(float, float);
 
     // Main layout
     GridLayout {
@@ -388,7 +425,56 @@ export component ChartWidget inherits Rectangle {
                 }
             }
 
-            // 5b. Floating Navigation & Zoom Toolbar
+            // 5b. Built-in Marker Tooltip (clipped to plot_area, edge-aware placement)
+            if root.show_tooltip && root.tooltip_visible : Rectangle {
+                x: root.tooltip_x;
+                y: root.tooltip_y;
+                background: root.tooltip_bg;
+                border-color: root.tooltip_border_color;
+                border-width: root.tooltip_border_width;
+                border-radius: root.tooltip_radius;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000055;
+
+                VerticalLayout {
+                    padding-left: root.tooltip_padding_x;
+                    padding-right: root.tooltip_padding_x;
+                    padding-top: root.tooltip_padding_y;
+                    padding-bottom: root.tooltip_padding_y;
+                    spacing: 4px;
+
+                    if root.tooltip_title != "" : Text {
+                        text: root.tooltip_title;
+                        color: root.tooltip_title_color;
+                        font-size: root.tooltip_title_font_size;
+                        font-family: root.tooltip_label_font_family;
+                        font-weight: 700;
+                    }
+
+                    for row in root.tooltip_rows : HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: row.label;
+                            color: root.tooltip_label_color;
+                            font-size: root.tooltip_label_font_size;
+                            font-family: root.tooltip_label_font_family;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: row.value;
+                            color: row.value_color;
+                            font-size: root.tooltip_value_font_size;
+                            font-family: root.tooltip_value_font_family;
+                            font-weight: 600;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // 5c. Floating Navigation & Zoom Toolbar
             if root.show_navigation_controls : Rectangle {
                 x: 12px;
                 y: root.plot_height - 36px;

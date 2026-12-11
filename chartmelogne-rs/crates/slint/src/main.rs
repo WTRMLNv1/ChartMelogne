@@ -139,6 +139,7 @@ fn main() {
         allow_zoom: args.allow_zoom.unwrap_or(true),
         allow_pan: args.allow_pan.unwrap_or(true),
         show_crosshair: args.show_crosshair.unwrap_or(true),
+        show_tooltip: true,
         show_axes: args.show_axes.unwrap_or(true),
         chart_type: args.chart_type.unwrap_or(ChartType::Candlestick),
         show_volume: args.show_volume.unwrap_or(true),
@@ -146,6 +147,8 @@ fn main() {
         indicators,
         show_markers: true,
         markers,
+        tooltip_theme: Default::default(),
+        marker_hit_radius_px: 12.0,
         background_color: args
             .background_color
             .unwrap_or([0.0745, 0.0902, 0.1333, 1.0]),

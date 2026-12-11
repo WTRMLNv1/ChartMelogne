@@ -271,6 +271,62 @@ pub fn run_gates(device: &wgpu::Device, queue: &wgpu::Queue) -> GateResults {
         working_set_mb,
     };
 
+    // 6. Marker Hit-Testing Benchmark (12,000 markers across 450k bars)
+    {
+        use chartmelogne_core::types::{ChartMarker, MarkerDirection};
+        let mut marker_store = CandleStore::new(BAR_COUNT, 330);
+        marker_store.set_data(&data, false).unwrap();
+        let mut markers = Vec::with_capacity(12_000);
+        for i in 0..12_000 {
+            let bar = (i * 37) % BAR_COUNT;
+            let dir = if i % 2 == 0 {
+                MarkerDirection::Up
+            } else {
+                MarkerDirection::Down
+            };
+            markers.push(ChartMarker::new(bar, dir).with_id(format!("m-{i}")));
+        }
+        marker_store.set_markers(markers);
+
+        let t_idx = Instant::now();
+        marker_store.ensure_marker_index();
+        let index_ms = t_idx.elapsed().as_secs_f64() * 1000.0;
+
+        let mut hover_us = Vec::with_capacity(5000);
+        let mut hits = 0usize;
+        for step in 0..5000 {
+            let cx = ((step * 17) % PLOT_WIDTH as usize) as f32;
+            let cy = ((step * 23) % PLOT_HEIGHT as usize) as f32;
+            let t_h = Instant::now();
+            if marker_store
+                .hit_test_marker(
+                    cx,
+                    cy,
+                    from_index as f64,
+                    bars_visible as f64,
+                    900.0,
+                    1100.0,
+                    PLOT_WIDTH as f32,
+                    PLOT_HEIGHT as f32,
+                    1.0,
+                    12.0,
+                )
+                .is_some()
+            {
+                hits += 1;
+            }
+            hover_us.push(t_h.elapsed().as_secs_f64() * 1_000_000.0);
+        }
+        hover_us.sort_by(|a, b| a.total_cmp(b));
+        let p50_us = hover_us[hover_us.len() / 2];
+        let p95_us = hover_us[(hover_us.len() * 95) / 100];
+        let max_us = hover_us[hover_us.len() - 1];
+        println!(
+            "6. Marker Hover Hit-Test (12,000 markers): index={:.2} ms, p50={:.3} us, p95={:.3} us, max={:.3} us (hits={})",
+            index_ms, p50_us, p95_us, max_us, hits
+        );
+    }
+
     let metrics = GateMetrics {
         synthetic_gen_ms,
         set_data_cpu_packing_ms,
