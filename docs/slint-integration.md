@@ -285,10 +285,28 @@ attach_chart_controller!(&app, &config);
 
 ### CLI Arguments
 
-When running the standalone chart or dashboard, pass custom hex colors via command line flags:
+`chartmelogne` acts as a thin shell over `chartmelogne-core`, `chartmelogne-render`, and `chartmelogne-slint`:
+
 ```bash
-cargo run --bin chartmelogne -- --bg "#000000" --up-color "#00ff00" --down-color "#ff0000"
+# Candles CSV or CMLN raw binary + markers + indicator series
+chartmelogne <candles> [--markers <file>] [--series <file>[:opts]]... [flags]
+
+# TOML manifest (relative paths resolved from manifest directory; CLI flags override)
+chartmelogne <manifest.toml> [flags]
+
+# Live NDJSON stream from stdin (non-blocking reader thread)
+chartmelogne - [flags]
 ```
+
+Key flags:
+* `--backend dx12|vulkan` (default: DX12, then Vulkan)
+* `--title <text>` / `--symbol <name>`
+* `--screenshot <out.png>` (render once offscreen, write PNG, exit)
+* `--quiet` (suppress warnings on stderr)
+* `--dashboard` (launch `DashboardWindow`)
+* Display/theme flags: `--chart-type`, `--show-volume`/`--no-volume`, `--show-indicators`/`--no-indicators`, `--show-crosshair`/`--no-crosshair`, `--show-axes`/`--no-axes`, `--allow-zoom`/`--no-zoom`, `--allow-pan`/`--no-pan`, `--bg`, `--up-color`, `--down-color`, `--bars`, `--from`.
+
+Exit codes: `0` ok, `2` bad arguments, `3` bad input data, `4` GPU/backend init failed.
 
 ---
 

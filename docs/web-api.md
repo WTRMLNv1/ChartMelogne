@@ -190,3 +190,18 @@ export interface ChartMarker {
 - **Placement**: Upward triangles are positioned slightly below the candle's LOW wick; downward triangles are positioned slightly above the HIGH wick.
 - **Stacking**: Multiple markers at the same candle automatically stack vertically with spacing.
 - **Time Mapping**: If `time` is specified instead of `candleIndex`, `CandleStore.findBarIndexByTime()` maps it via binary search in $O(\log n)$.
+
+---
+
+## Data Loaders & Node CLI (`chartmln`)
+
+`chartmln` includes zero-dependency parsers in `web/src/data/loaders.ts` (re-exported from the package root) for browser and Node hosts:
+
+- `parseCandlesCsv(input, onWarn?, fileName?)`: Parses CSV (or `CMLN` raw binary `Uint8Array`) directly into `CandleData` typed arrays, normalizing epoch seconds/ms or ISO-8601 timestamps to epoch ms, sorting unsorted bars, and deduplicating timestamps (keeping the last).
+- `parseRawBinaryCandles(bytes, onWarn?, fileName?)`: Parses the 24-byte `CMLN` header + columnar `i64` time, `f32` OHLC, and optional `u32` volume buffers.
+- `parseMarkersCsv(input, store, onWarn?, fileName?)`: Parses `time|bar` + `kind` (`up|down|buy|sell`) or `entry`/`exit` pair columns, resolving timestamps via `store.findBarIndexByTime()`.
+- `parseSeriesSpec(raw)` / `parseSeriesCsv(input, spec, store, onWarn?)`: Parses `:overlay|pane`, `,color=grey|green|red|yellow|blue` (AlgoMLN palette), `,kind=line|histogram|step`, `,column=<name>`, aligning by `time` or row index.
+- `parseManifestToml(raw)`: Parses `[candles]`, `[[markers]]`, `[[series]]`, `title`, and `symbol` from a TOML manifest.
+- `parseNdjsonLine(line)` / `applyStreamEvent(store, ev, onWarn?)` / `appendSeriesValue(store, id, value)`: Parses and applies live NDJSON candle, marker, and series events.
+
+The Node CLI (`chartmln`, `web/src/cli.ts`) mirrors the Rust `chartmelogne` CLI flags and exit codes (`0` ok, `2` bad args, `3` bad input data, `4` GPU/backend unavailable).

@@ -1,6 +1,6 @@
-# ChartMelogne v1.0
+# ChartMelogne v1.1
 
-[![Version: v1.0.0](https://img.shields.io/badge/Version-1.0.0-blue.svg)]()
+[![Version: v1.1.0](https://img.shields.io/badge/Version-1.1.0-blue.svg)]()
 [![License: WTRMLN Non-Commercial v1.0](https://img.shields.io/badge/License-WTRMLN_Non--Commercial_v1.0-blue.svg)](LICENSE)
 [![WebGL2](https://img.shields.io/badge/WebGL2-Enabled-success.svg)](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext)
 [![wgpu 30](https://img.shields.io/badge/wgpu-30-orange.svg)](https://github.com/gfx-rs/wgpu)
@@ -23,6 +23,7 @@ Renders **450,000+ candlestick bars at a locked 60 FPS** on standard integrated 
 - **Interactive Navigation**: 2D panning, cursor-anchored horizontal zoom, Y-axis vertical zoom, and Auto/Manual Y-scale toggles.
 - **Rich Overlay**: Magnetic snapping crosshair, real-time axis badges, dashed last-price line, and header OHLCV bar.
 - **Calendar Time Axis**: Zero per-frame date allocation engine (`civilFromDays`) supporting Indian (375-bar), US (360-bar), and 24/7 crypto sessions.
+- **Standalone CLI & Data Loaders**: Both `chartmelogne` (Rust) and `chartmln` (TS/Node) accept host-supplied CSV / `CMLN` raw binary candles, `--markers`, `--series` (with AlgoMLN accent palette), TOML manifests, and live NDJSON `stdin` streams, plus headless `--screenshot <out.png>` in Rust.
 
 ---
 
@@ -90,6 +91,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run_chart_app(config)?;
     Ok(())
 }
+```
+
+### Standalone CLI (`chartmelogne` / `chartmln`)
+
+```bash
+# CSV candles + markers + indicator series
+chartmelogne SBIN.csv --markers trades.csv --series ema20.csv:overlay,color=blue,column=ema
+
+# TOML manifest
+chartmelogne chart.toml
+
+# Live NDJSON from stdin
+chartmelogne -
+
+# Headless PNG screenshot (Rust)
+chartmelogne SBIN.csv --markers trades.csv --screenshot out.png --backend dx12
 ```
 
 ---

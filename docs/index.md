@@ -1,4 +1,4 @@
-# ChartMelogne v1.0 Documentation
+# ChartMelogne v1.1 Documentation
 
 **ChartMelogne** is a high-performance, GPU-accelerated financial charting engine available in two synchronized implementations:
 1. **TypeScript Web (`chartmln`)**: Zero-dependency library for browser and Electron apps using WebGL2 and Canvas2D.
@@ -39,6 +39,7 @@ Both versions share the exact same mathematical foundation, columnar SoA data ar
 | **Volume Histogram** | Instanced quads + alpha blend | Instanced quads + alpha blend |
 | **Host Indicators** | Built-in SMA/EMA + host-provided lines | Built-in SMA/EMA + host-provided lines |
 | **Trade Markers** | Up/down triangles, auto-time mapping, stacking | Up/down triangles, auto-time mapping, stacking |
+| **CLI & Data Loaders** | `chartmln` CLI + CSV, `CMLN` binary, TOML, NDJSON | `chartmelogne` CLI + CSV, `CMLN` binary, TOML, NDJSON, `--screenshot` |
 | **External Dependencies** | **0 (Zero)** | `wgpu 30`, `slint 1.18`, `bytemuck` |
 
 ---

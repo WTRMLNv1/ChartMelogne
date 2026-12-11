@@ -1,4 +1,4 @@
-# Getting Started with ChartMelogne v1.0
+# Getting Started with ChartMelogne v1.1
 
 This guide explains how to integrate ChartMelogne into your application, whether you are building a web application with **TypeScript/JavaScript** or a native desktop application with **Rust**.
 
@@ -189,9 +189,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 # Build the native release binary
 cargo build --release --manifest-path chartmelogne-rs/Cargo.toml
 
-# Run the chart application with 450k bars
-./chartmelogne-rs/target/release/chartmelogne --candles --volume --indicators
+# Open CSV or CMLN raw binary candles with markers and indicator series
+./chartmelogne-rs/target/release/chartmelogne SBIN.csv \
+  --markers trades.csv \
+  --series ema20.csv:overlay,color=blue,column=ema \
+  --title "SBIN 1m"
+
+# Load from a TOML manifest (relative paths resolved from manifest folder)
+./chartmelogne-rs/target/release/chartmelogne chart.toml
+
+# Stream live NDJSON from stdin
+./chartmelogne-rs/target/release/chartmelogne -
+
+# Render a headless PNG screenshot and exit
+./chartmelogne-rs/target/release/chartmelogne SBIN.csv --screenshot out.png --backend dx12
 
 # Run multi-pane trading dashboard
-./chartmelogne-rs/target/release/chartmelogne --dashboard
+./chartmelogne-rs/target/release/chartmelogne chart.toml --dashboard
+```
+
+### TypeScript Data Loaders & Node CLI (`chartmln`)
+```typescript
+import { parseCandlesCsv, parseMarkersCsv, parseSeriesCsv, parseSeriesSpec } from 'chartmln';
+
+const candleData = parseCandlesCsv(csvBytes);
+candles.setData(candleData);
+
+const markers = parseMarkersCsv(tradesCsv, candles.getStore());
+chart.setMarkers(markers);
+
+const spec = parseSeriesSpec('ema20.csv:overlay,color=blue,column=ema');
+chart.addIndicator(parseSeriesCsv(emaCsv, spec, candles.getStore()));
 ```
