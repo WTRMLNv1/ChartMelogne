@@ -1,5 +1,8 @@
 //! Candle and grid renderer ported from TypeScript/WebGL2 to wgpu 30 + WGSL.
 
+pub mod bar_renderer;
+pub use bar_renderer::{BarRenderer, BAR_SHADER_SRC};
+
 use wgpu::util::DeviceExt;
 
 /// 12 vertices: 2 triangles for wick (part = 0.0), 2 triangles for body (part = 1.0)
