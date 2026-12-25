@@ -1,14 +1,14 @@
 [package]
 name = "chartmelogne-slint"
-version = "1.2.1"
+version = "1.3.0"
 edition = "2021"
 description = "Native desktop UI and standalone CLI for ChartMelogne built with Slint and wgpu"
 repository = "https://github.com/WTRMLNv1/ChartMelogne"
 license-file = "../../LICENSE"
 
 [dependencies]
-chartmelogne-core = { version = "1.2.1", path = "../core" }
-chartmelogne-render = { version = "1.2.1", path = "../render" }
+chartmelogne-core = { version = "1.3.0", path = "../core" }
+chartmelogne-render = { version = "1.3.0", path = "../render" }
 slint = { version = "~1.18", default-features = false, features = [
     "std",
     "backend-winit",
