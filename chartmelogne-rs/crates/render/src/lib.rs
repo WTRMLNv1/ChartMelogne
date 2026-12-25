@@ -92,8 +92,8 @@ pub struct LineUniforms {
     pub dpr: f32,
     pub line_width: f32,
     pub is_area: f32,
-    pub _pad0: f32,
-    pub _pad1: f32,
+    pub pad_x: f32,
+    pub pad_y: f32,
     pub _pad2: f32,
     pub color: [f32; 4],
     pub bottom_color: [f32; 4],
@@ -1282,8 +1282,23 @@ impl ChartRenderer {
         self.marker_count
     }
 
-    /// Render grid and candles into the target texture.
+    /// Render grid and candles into the target texture (candlesticks keep zero padding).
     pub fn render(&mut self, encoder: &mut wgpu::CommandEncoder, view: &ViewParams) {
+        self.render_with_padding(encoder, view, None);
+    }
+
+    /// Render chart layers with optional logical-pixel inset [`Padding`].
+    ///
+    /// - Candlesticks keep zero padding when `padding` is `None`.
+    /// - Line and Area charts always enforce at least half the stroke width internally
+    ///   so peaks are never clipped even when `Padding::zero()` is passed.
+    /// - If padding consumes the entire target, clears and draws nothing.
+    pub fn render_with_padding(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &ViewParams,
+        padding: Option<chartmelogne_core::padding::Padding>,
+    ) {
         if self.plot_width == 0 || self.plot_height == 0 {
             return;
         }
@@ -1292,6 +1307,31 @@ impl ChartRenderer {
             Some(color) => wgpu::LoadOp::Clear(color),
             None => wgpu::LoadOp::Load,
         };
+
+        if let Some(pad) = padding {
+            let rect = pad
+                .to_physical(view.dpr)
+                .inset_rect(self.plot_width as f32, self.plot_height as f32);
+            if rect.is_empty() {
+                let _rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Chart Clear Pass (Empty Padded Rect)"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.texture_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: load_op,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                return;
+            }
+        }
 
         // --- GRID PASS SETUP ---
         let mut grid_vertex_count = 0usize;
@@ -1458,63 +1498,78 @@ impl ChartRenderer {
             .min(seg_count as isize - 1)
             .max(0) as u32;
 
-        let should_draw_line = (view.chart_type == chartmelogne_core::types::ChartType::Line
+        let mut should_draw_line = (view.chart_type == chartmelogne_core::types::ChartType::Line
             || view.chart_type == chartmelogne_core::types::ChartType::Area)
             && seg_count > 0
             && first <= last_seg
             && (first as usize) < seg_count;
 
         if should_draw_line {
-            let y_span = view.y_max - view.y_min;
-            let y_scale = if y_span > 0.0 {
-                (self.plot_height as f32) / y_span
+            let line_width = 2.0_f32;
+            let half_stroke = (line_width * view.dpr * 0.5).max(1.0);
+            let line_pad = padding
+                .unwrap_or_default()
+                .to_physical(view.dpr)
+                .at_least(half_stroke);
+            let line_rect = line_pad.inset_rect(self.plot_width as f32, self.plot_height as f32);
+            if line_rect.is_empty() {
+                should_draw_line = false;
             } else {
-                1.0
-            };
-            let y_offset = view.y_min - view.base_price;
+                let y_span = view.y_max - view.y_min;
+                let y_scale = if y_span > 0.0 {
+                    line_rect.height / y_span
+                } else {
+                    1.0
+                };
+                let y_offset = view.y_min - view.base_price;
+                let eff_px_per_bar =
+                    view.px_per_bar * (line_rect.width / self.plot_width.max(1) as f32);
+                let pad_x = line_rect.x;
+                let pad_y = line_pad.bottom;
 
-            let line_uniforms = LineUniforms {
-                viewport_px: [self.plot_width as f32, self.plot_height as f32],
-                px_per_bar: view.px_per_bar,
-                from_index: view.from_index,
-                y_scale,
-                y_offset,
-                dpr: view.dpr,
-                line_width: 2.0,
-                is_area: 0.0,
-                _pad0: 0.0,
-                _pad1: 0.0,
-                _pad2: 0.0,
-                color: [0.1608, 0.3843, 1.0, 1.0],
-                bottom_color: [0.0, 0.0, 0.0, 0.0],
-            };
-            self.queue.write_buffer(
-                &self.line_uniform_buffer,
-                0,
-                bytemuck::bytes_of(&line_uniforms),
-            );
-
-            if view.chart_type == chartmelogne_core::types::ChartType::Area {
-                let area_uniforms = LineUniforms {
+                let line_uniforms = LineUniforms {
                     viewport_px: [self.plot_width as f32, self.plot_height as f32],
-                    px_per_bar: view.px_per_bar,
+                    px_per_bar: eff_px_per_bar,
                     from_index: view.from_index,
                     y_scale,
                     y_offset,
                     dpr: view.dpr,
-                    line_width: 0.0,
-                    is_area: 1.0,
-                    _pad0: 0.0,
-                    _pad1: 0.0,
+                    line_width,
+                    is_area: 0.0,
+                    pad_x,
+                    pad_y,
                     _pad2: 0.0,
-                    color: [0.1608, 0.3843, 1.0, 0.30],
-                    bottom_color: [0.1608, 0.3843, 1.0, 0.0],
+                    color: [0.1608, 0.3843, 1.0, 1.0],
+                    bottom_color: [0.0, 0.0, 0.0, 0.0],
                 };
                 self.queue.write_buffer(
-                    &self.area_uniform_buffer,
+                    &self.line_uniform_buffer,
                     0,
-                    bytemuck::bytes_of(&area_uniforms),
+                    bytemuck::bytes_of(&line_uniforms),
                 );
+
+                if view.chart_type == chartmelogne_core::types::ChartType::Area {
+                    let area_uniforms = LineUniforms {
+                        viewport_px: [self.plot_width as f32, self.plot_height as f32],
+                        px_per_bar: eff_px_per_bar,
+                        from_index: view.from_index,
+                        y_scale,
+                        y_offset,
+                        dpr: view.dpr,
+                        line_width: 0.0,
+                        is_area: 1.0,
+                        pad_x,
+                        pad_y,
+                        _pad2: 0.0,
+                        color: [0.1608, 0.3843, 1.0, 0.30],
+                        bottom_color: [0.1608, 0.3843, 1.0, 0.0],
+                    };
+                    self.queue.write_buffer(
+                        &self.area_uniform_buffer,
+                        0,
+                        bytemuck::bytes_of(&area_uniforms),
+                    );
+                }
             }
         }
 

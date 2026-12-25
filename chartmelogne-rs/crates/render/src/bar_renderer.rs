@@ -19,18 +19,22 @@ const BAR_UNIT_QUAD: [f32; 12] = [
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct BarUniforms {
     viewport_px: [f32; 2],
+    plot_origin: [f32; 2],
+    plot_size: [f32; 2],
     count: f32,
     gap_ratio: f32,
     y_min: f32,
     y_max: f32,
     show_zero_line: f32,
-    _pad: f32,
+    hovered_index: f32,
     positive_color: [f32; 4],
     negative_color: [f32; 4],
+    zero_stub_color: [f32; 4],
     zero_line_color: [f32; 4],
 }
 
-/// GPU renderer that draws a [`BarSeries`] with one instanced quad per bar
+/// GPU renderer that draws a [`BarSeries`] with one instanced quad per bar,
+/// configurable inset padding, 2px zero stubs, optional hover highlight,
 /// and an optional pixel-snapped zero baseline.
 pub struct BarRenderer {
     device: wgpu::Device,
@@ -50,6 +54,8 @@ pub struct BarRenderer {
     style: BarStyle,
     background: wgpu::Color,
     zero_line_color: [f32; 4],
+    hovered_index: Option<usize>,
+    dpr: f32,
 
     plot_width: u32,
     plot_height: u32,
@@ -219,6 +225,8 @@ impl BarRenderer {
                 a: 1.0,
             },
             zero_line_color: [0.471, 0.482, 0.525, 0.55],
+            hovered_index: None,
+            dpr: 1.0,
             plot_width,
             plot_height,
             texture,
@@ -252,9 +260,20 @@ impl BarRenderer {
         self.instance_count = instances.len();
     }
 
-    /// Update visual styling (colors, gap ratio, zero baseline visibility).
+    /// Update visual styling (colors, gap ratio, padding, tooltip, zero baseline).
     pub fn set_style(&mut self, style: BarStyle) {
         self.style = style;
+        if !style.show_tooltip {
+            self.hovered_index = None;
+        }
+    }
+
+    pub fn set_hovered_index(&mut self, index: Option<usize>) {
+        self.hovered_index = if self.style.show_tooltip { index } else { None };
+    }
+
+    pub fn set_dpr(&mut self, dpr: f32) {
+        self.dpr = if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 };
     }
 
     pub fn set_background(&mut self, color: wgpu::Color) {
@@ -279,18 +298,28 @@ impl BarRenderer {
         self.plot_height = h;
     }
 
-    /// Encode a single render pass clearing the target and drawing bars + zero baseline.
+    /// Encode a single render pass clearing the target and drawing zero line + bars.
+    /// When padding consumes the entire target, only clears (draws nothing).
     pub fn render(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let pad = self.style.padding.to_physical(self.dpr);
+        let plot_rect = pad.inset_rect(self.plot_width as f32, self.plot_height as f32);
+
         let uniforms = BarUniforms {
             viewport_px: [self.plot_width as f32, self.plot_height as f32],
+            plot_origin: [plot_rect.x, plot_rect.y],
+            plot_size: [plot_rect.width, plot_rect.height],
             count: self.instance_count as f32,
             gap_ratio: self.style.gap_ratio,
             y_min: self.range.min as f32,
             y_max: self.range.max as f32,
             show_zero_line: if self.style.show_zero_line { 1.0 } else { 0.0 },
-            _pad: 0.0,
+            hovered_index: match (self.style.show_tooltip, self.hovered_index) {
+                (true, Some(i)) => i as f32,
+                _ => -1.0,
+            },
             positive_color: self.style.positive,
             negative_color: self.style.negative,
+            zero_stub_color: self.style.zero_stub_color,
             zero_line_color: self.zero_line_color,
         };
         self.queue
@@ -313,18 +342,22 @@ impl BarRenderer {
             multiview_mask: None,
         });
 
+        if plot_rect.is_empty() {
+            return;
+        }
+
         rpass.set_bind_group(0, &self.bind_group, &[]);
         rpass.set_vertex_buffer(0, self.unit_buffer.slice(..));
+
+        if self.style.show_zero_line {
+            rpass.set_pipeline(&self.zero_line_pipeline);
+            rpass.draw(0..6, 0..1);
+        }
 
         if self.instance_count > 0 {
             rpass.set_pipeline(&self.bar_pipeline);
             rpass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             rpass.draw(0..6, 0..self.instance_count as u32);
-        }
-
-        if self.style.show_zero_line {
-            rpass.set_pipeline(&self.zero_line_pipeline);
-            rpass.draw(0..6, 0..1);
         }
     }
 

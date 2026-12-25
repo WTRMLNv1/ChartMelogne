@@ -7,8 +7,8 @@ struct LineUniforms {
     dpr: f32,
     line_width: f32,
     is_area: f32,
-    _pad0: f32,
-    _pad1: f32,
+    pad_x: f32,
+    pad_y: f32,
     _pad2: f32,
     color: vec4<f32>,
     bottom_color: vec4<f32>,
@@ -38,12 +38,12 @@ fn vs_main(
     }
 
     let bar_idx = f32(instance_index);
-    let x0 = (bar_idx + 0.5 - u.from_index) * u.px_per_bar;
-    let y0 = (curr.w - u.y_offset) * u.y_scale;
+    let x0 = u.pad_x + (bar_idx + 0.5 - u.from_index) * u.px_per_bar;
+    let y0 = u.pad_y + (curr.w - u.y_offset) * u.y_scale;
     let p0 = vec2<f32>(x0, y0);
 
-    let x1 = (bar_idx + 1.5 - u.from_index) * u.px_per_bar;
-    let y1 = (next.w - u.y_offset) * u.y_scale;
+    let x1 = u.pad_x + (bar_idx + 1.5 - u.from_index) * u.px_per_bar;
+    let y1 = u.pad_y + (next.w - u.y_offset) * u.y_scale;
     let p1 = vec2<f32>(x1, y1);
 
     var cur_pos: vec2<f32>;
@@ -61,7 +61,7 @@ fn vs_main(
             default: { t_x = 1.0; t_y = 1.0; }
         }
         let top_pt = mix(p0, p1, t_x);
-        cur_pos = vec2<f32>(top_pt.x, top_pt.y * t_y);
+        cur_pos = vec2<f32>(top_pt.x, mix(u.pad_y, top_pt.y, t_y));
         out.color = mix(u.bottom_color, u.color, t_y);
     } else {
         // Line segment quad with normal expansion
