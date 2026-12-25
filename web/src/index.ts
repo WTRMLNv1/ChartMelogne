@@ -1,4 +1,18 @@
 export { Chart, createChart } from './chart.js';
+export {
+  DEFAULT_BAR_STYLE,
+  SignedBarChart,
+  computeBarLayout,
+  computeBarRange,
+  createBarChart,
+  validateBarSeries,
+  type BarRange,
+  type BarRect,
+  type BarSeriesData,
+  type BarSeriesLayout,
+  type BarStyle,
+  type SignedBarChartOptions,
+} from './bar-series.js';
 export { CandleSeries } from './series/candle-series.js';
 export { CandleStore, validateCandleData } from './data/candle-store.js';
 export {
