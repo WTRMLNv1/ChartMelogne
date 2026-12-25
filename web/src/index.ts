@@ -2,10 +2,13 @@ export { Chart, createChart } from './chart.js';
 export {
   DEFAULT_BAR_STYLE,
   SignedBarChart,
+  ZERO_STUB_HEIGHT_PX,
   computeBarLayout,
   computeBarRange,
   createBarChart,
+  hitTestBar,
   validateBarSeries,
+  type BarHoverInfo,
   type BarRange,
   type BarRect,
   type BarSeriesData,
@@ -13,6 +16,20 @@ export {
   type BarStyle,
   type SignedBarChartOptions,
 } from './bar-series.js';
+export {
+  MINIMAL_DEFAULT_PADDING,
+  ZERO_PADDING,
+  insetRect,
+  isPlotRectEmpty,
+  paddingAll,
+  paddingAtLeast,
+  paddingSymmetric,
+  paddingToPhysical,
+  plotRectContains,
+  sanitizePadding,
+  type Padding,
+  type PlotRect,
+} from './padding.js';
 export { CandleSeries } from './series/candle-series.js';
 export { CandleStore, validateCandleData } from './data/candle-store.js';
 export {
