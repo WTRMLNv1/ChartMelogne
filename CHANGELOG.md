@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-25
+
 ### Added
 - Shared logical-pixel `Padding` (`all`, `symmetric`, `zero`, `minimal_default`, `to_physical`, `at_least`, `inset_rect`) and `PlotRect` in `chartmelogne-core` and `@wtrmlnv1/chartmln` (`web/src/padding.ts`).
 - `2px` grey stub for `0.0` values (`zero_stub_color`) in signed bar charts to distinguish flat days from missing (`NaN`) data across core, web, and `wgpu`.
@@ -19,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Documentation
 - Updated `docs/signed-bars.md` for `Padding`, zero stubs, hover tooltips, and extreme-case examples.
+- Updated version badge, manifests, and documentation references to `1.3.1`.
+- Added `CHANGELOG.md` backfilled from `v1.0.0`.
 
 ## [1.3.0] - 2026-12-25
 
@@ -79,7 +83,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Performance
 - Single-pass `set_data`, O(1) `update_last`, allocation-free tick/volume formatting, persistent grid VBO, and fat-LTO release profile.
 
-[Unreleased]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.1.0...v1.2.0
