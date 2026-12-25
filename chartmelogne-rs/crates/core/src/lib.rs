@@ -1,6 +1,7 @@
 pub mod bar_series;
 pub mod candle_store;
 pub mod format;
+pub mod padding;
 pub mod price_axis;
 pub mod synthetic;
 pub mod time_axis;
@@ -13,6 +14,7 @@ pub use bar_series::{
 };
 pub use candle_store::CandleStore;
 pub use format::{format_volume, to_fixed};
+pub use padding::{Padding, PlotRect};
 pub use price_axis::{
     generate_price_ticks, generate_price_ticks_into, get_nice_price_step, get_precision,
     PriceTickOptions,
