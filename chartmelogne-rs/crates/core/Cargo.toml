@@ -2,6 +2,8 @@
 name = "chartmelogne-core"
 version = "1.2.1"
 edition = "2021"
+description = "Core data structures, viewport, axes, and layout engine for the ChartMelogne financial charting library"
+repository = "https://github.com/WTRMLNv1/ChartMelogne"
 license-file = "../../LICENSE"
 
 [dependencies]

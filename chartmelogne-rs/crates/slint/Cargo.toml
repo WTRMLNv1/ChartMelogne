@@ -2,6 +2,8 @@
 name = "chartmelogne-slint"
 version = "1.2.1"
 edition = "2021"
+description = "Native desktop UI and standalone CLI for ChartMelogne built with Slint and wgpu"
+repository = "https://github.com/WTRMLNv1/ChartMelogne"
 license-file = "../../LICENSE"
 
 [dependencies]
