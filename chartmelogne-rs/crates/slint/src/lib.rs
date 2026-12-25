@@ -1,10 +1,13 @@
+pub mod bar_chart;
 pub mod cli;
 pub mod loader;
 pub mod manifest;
 pub mod screenshot;
 pub mod stream;
 
+pub use bar_chart::{attach_bar_chart, run_bar_chart_app, BarChartController};
 pub use chartmelogne_core::{
+    bar_series::{BarGpuInstance, BarRange, BarRect, BarSeries, BarSeriesError, BarSeriesLayout, BarStyle},
     candle_store::{CandleStore, MarkerHit},
     format::{format_volume, to_fixed},
     price_axis::{generate_price_ticks_into, PriceTickOptions},
@@ -17,7 +20,7 @@ pub use chartmelogne_core::{
     },
     viewport::Viewport,
 };
-pub use chartmelogne_render::{ChartRenderer, ViewParams};
+pub use chartmelogne_render::{BarRenderer, ChartRenderer, ViewParams};
 pub use slint::wgpu_30::wgpu;
 pub use slint::{ComponentHandle, ModelRc, VecModel};
 
