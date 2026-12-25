@@ -23,6 +23,7 @@ Both versions share the exact same mathematical foundation, columnar SoA data ar
 | [**Core API Reference (`chartmelogne-core`)**](core-api.md) | Columnar data store (`CandleStore`), 256-block min/max index, coordinate math (`Viewport`), price & time axes, formatting. |
 | [**Renderer API Reference (`chartmelogne-render`)**](render-api.md) | `wgpu 30` pipelines, WGSL shaders (candle, volume, line/area, indicator, marker), VBO management, and target textures. |
 | [**Slint UI Integration Guide (`chartmelogne-slint`)**](slint-integration.md) | Embedding in Slint desktop applications, zero-copy texture sharing, event routing, HUD components, and CLI flags. |
+| [**Signed Bar Series**](signed-bars.md) | Standalone signed bar charts (PnL per day / per stock) in core, Canvas2D web, wgpu 30, and Slint. |
 
 ---
 
