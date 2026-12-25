@@ -1,3 +1,4 @@
+pub mod bar_series;
 pub mod candle_store;
 pub mod format;
 pub mod price_axis;
@@ -7,6 +8,9 @@ pub mod tooltip;
 pub mod types;
 pub mod viewport;
 
+pub use bar_series::{
+    BarGpuInstance, BarRange, BarRect, BarSeries, BarSeriesError, BarSeriesLayout, BarStyle,
+};
 pub use candle_store::CandleStore;
 pub use format::{format_volume, to_fixed};
 pub use price_axis::{
