@@ -876,8 +876,18 @@ export component BarChartWindow inherits Window {
 
     in-out property <image> bar_texture <=> bars.bar_texture;
     in-out property <color> bar_background <=> bars.background_color;
+    in-out property <bool> bar_show_tooltip <=> bars.show_tooltip;
+    in-out property <bool> bar_tooltip_visible <=> bars.tooltip_visible;
+    in-out property <length> bar_tooltip_x <=> bars.tooltip_x;
+    in-out property <length> bar_tooltip_y <=> bars.tooltip_y;
+    in-out property <string> bar_tooltip_label <=> bars.tooltip_label;
+    in-out property <string> bar_tooltip_value <=> bars.tooltip_value;
+    in-out property <color> bar_tooltip_value_color <=> bars.tooltip_value_color;
     out property <length> bar_plot_width <=> bars.plot_width;
     out property <length> bar_plot_height <=> bars.plot_height;
+
+    callback bar_pointer_moved(length, length);
+    callback bar_pointer_left();
 
     VerticalLayout {
         alignment: center;
@@ -896,6 +906,8 @@ export component BarChartWindow inherits Window {
                 bars := BarChartWidget {
                     width: 100%;
                     height: 100%;
+                    pointer_moved(x, y) => { root.bar_pointer_moved(x, y); }
+                    pointer_left() => { root.bar_pointer_left(); }
                 }
             }
         }

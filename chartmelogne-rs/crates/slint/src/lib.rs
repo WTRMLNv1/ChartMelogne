@@ -5,11 +5,12 @@ pub mod manifest;
 pub mod screenshot;
 pub mod stream;
 
-pub use bar_chart::{attach_bar_chart, run_bar_chart_app, BarChartController};
+pub use bar_chart::{attach_bar_chart, run_bar_chart_app, BarChartController, BarTooltipUiState};
 pub use chartmelogne_core::{
     bar_series::{BarGpuInstance, BarRange, BarRect, BarSeries, BarSeriesError, BarSeriesLayout, BarStyle},
     candle_store::{CandleStore, MarkerHit},
     format::{format_volume, to_fixed},
+    padding::{Padding, PlotRect},
     price_axis::{generate_price_ticks_into, PriceTickOptions},
     synthetic::{compute_ema, compute_sma, generate_synthetic_candles, SyntheticDataOptions},
     time_axis::{TimeAxis, TimeAxisOptions},
