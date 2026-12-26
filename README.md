@@ -21,6 +21,7 @@ A high-performance, GPU-accelerated financial charting library available in two 
 - **Interactive Navigation**: 2D panning, cursor-anchored horizontal zoom, Y-axis vertical zoom, and Auto/Manual Y-scale toggles.
 - **Rich Overlay**: Magnetic snapping crosshair, real-time axis badges, dashed last-price line, and header OHLCV bar.
 - **Calendar Time Axis**: Zero per-frame date allocation engine (`civilFromDays`) supporting Indian (375-bar), US (360-bar), and 24/7 crypto sessions.
+- **Signed Bar Series**: Standalone PnL/return bar charts (`BarSeries` / `SignedBarChart`) with shared `Padding`, `2px` zero stubs, `NaN` handling, hover tooltips, and `minmax` / `aggregate` (`sum`, `mean`, `last`) overflow bucketing.
 - **Standalone CLI & Data Loaders**: Both `chartmelogne` (Rust) and `chartmln` (TS/Node) accept host-supplied CSV / `CMLN` raw binary candles, `--markers`, `--series` (with AlgoMLN accent palette), TOML manifests, and live NDJSON `stdin` streams, plus headless `--screenshot <out.png>` in Rust.
 
 ---
@@ -58,7 +59,7 @@ Measured on an **11th Gen Intel Core i5-1145G7** with integrated Intel Iris Xe G
 ### TypeScript Web
 
 ```typescript
-import { createChart, darkTheme } from 'chartmln';
+import { createChart, darkTheme } from '@wtrmlnv1/chartmln';
 
 const chart = createChart(document.getElementById('chart')!, {
   theme: darkTheme,
@@ -119,6 +120,7 @@ Detailed guides and API references are available in the [`docs/`](docs/) directo
 - [**Rust Core API Reference**](docs/core-api.md)
 - [**Rust Renderer Reference**](docs/render-api.md)
 - [**Slint UI Integration Guide**](docs/slint-integration.md)
+- [**Signed Bar Series**](docs/signed-bars.md)
 
 ---
 

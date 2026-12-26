@@ -30,8 +30,8 @@ ChartMelogne Web organizes charting into three synchronized layers:
 ## 1. Installation
 
 ```bash
-# In your project:
-npm install chartmln
+# In your project (GitHub Packages, scope @wtrmlnv1):
+npm install @wtrmlnv1/chartmln
 ```
 
 Or reference locally in a monorepo / workspace:
@@ -44,7 +44,7 @@ npm install ../path/to/ChartMelogne/web
 ## 2. Quick Start Example
 
 ```typescript
-import { createChart, darkTheme, computeEMA } from 'chartmln';
+import { createChart, darkTheme, computeEMA } from '@wtrmlnv1/chartmln';
 
 // 1. Initialize the chart container
 const container = document.getElementById('chart') as HTMLElement;
@@ -205,3 +205,11 @@ export interface ChartMarker {
 - `parseNdjsonLine(line)` / `applyStreamEvent(store, ev, onWarn?)` / `appendSeriesValue(store, id, value)`: Parses and applies live NDJSON candle, marker, and series events.
 
 The Node CLI (`chartmln`, `web/src/cli.ts`) mirrors the Rust `chartmelogne` CLI flags and exit codes (`0` ok, `2` bad args, `3` bad input data, `4` GPU/backend unavailable).
+
+---
+
+## Signed Bar Charts & Shared Padding
+
+For standalone signed values (such as daily PnL or returns) without timestamps or OHLC, `@wtrmlnv1/chartmln` exports `SignedBarChart` / `createBarChart`, `BarOverflow` (`{ mode: 'minmax' }` or `{ mode: 'aggregate', func: 'sum' | 'mean' | 'last', minSlotPx?: number }`), `bucketBarValues`, `computeBucketRange`, `computeBarLayout`, `computeBarLayoutFromBuckets`, `hitTestBucket`, `hitTestBar`, and `Padding` helpers (`paddingAll`, `paddingSymmetric`, `insetRect`).
+
+See [signed-bars.md](signed-bars.md) for the full API, overflow rules, caching behavior, and examples.

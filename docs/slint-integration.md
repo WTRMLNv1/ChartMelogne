@@ -4,10 +4,12 @@ This guide explains how to use `chartmelogne-slint` to embed an interactive, GPU
 
 `chartmelogne-slint` provides both:
 1. **An Embeddable `ChartWidget`**: A reusable Slint `Rectangle` component that can be placed inside *any* Slint layout (dashboards, tabbed views, trading workstations) with optional axes, configurable chart types, optional volume histograms, and optional indicators.
-2. **Pre-built Windows**:
+2. **An Embeddable `BarChartWidget`**: A minimal standalone signed bar component (`ui/bar_widget.slint`) wired with `attach_bar_chart` and overflow bucketing (`MinMax` / `Aggregate`). See [signed-bars.md](signed-bars.md).
+3. **Pre-built Windows**:
    - `AppWindow`: Standalone full-window chart with a 3-dot dropdown menu.
    - `DashboardWindow`: Multi-panel trading workstation layout demonstrating `ChartWidget` embedded alongside asset watchlists, top market status headers, and a live order book panel.
-3. **The `attach_chart_controller!` Macro**: A 1-line Rust macro that hooks up all panning, zooming, axis tick generation, crosshair snapping, and wgpu render passes to any window hosting `ChartWidget`.
+   - `BarChartWindow`: Minimal signed bar card window.
+4. **The `attach_chart_controller!` Macro**: A 1-line Rust macro that hooks up all panning, zooming, axis tick generation, crosshair snapping, and wgpu render passes to any window hosting `ChartWidget`.
 
 ---
 

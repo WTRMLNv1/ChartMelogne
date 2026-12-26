@@ -9,7 +9,7 @@ This guide explains how to integrate ChartMelogne into your application, whether
 ### Installation
 
 ```bash
-npm install chartmln
+npm install @wtrmlnv1/chartmln
 ```
 
 ### Minimal Setup
@@ -21,7 +21,7 @@ In your HTML:
 
 In your TypeScript/JavaScript application:
 ```typescript
-import { createChart, darkTheme, computeEMA } from 'chartmln';
+import { createChart, darkTheme, computeEMA } from '@wtrmlnv1/chartmln';
 
 // 1. Create the chart
 const container = document.getElementById('chart-container') as HTMLElement;
@@ -117,11 +117,13 @@ pollster = "0.4"
 For a complete, interactive desktop charting application:
 ```toml
 [dependencies]
-chartmelogne-core = { path = "path/to/chartmelogne-rs/crates/core" }
-chartmelogne-render = { path = "path/to/chartmelogne-rs/crates/render" }
-chartmelogne-slint = { path = "path/to/chartmelogne-rs/crates/slint" }
+chartmelogne-core = "1.4.0"
+chartmelogne-render = "1.4.0"
+chartmelogne-slint = "1.4.0"
 slint = { version = "~1.18", features = ["backend-winit", "renderer-femtovg-wgpu", "unstable-wgpu-30"] }
 ```
+
+When embedding `chart_widget.slint` or `bar_widget.slint` from crates.io, `chartmelogne-slint` exports its `ui/` directory via `DEP_CHARTMELOGNE_SLINT_UI_DIR` for `slint_build::CompilerConfiguration::with_include_paths`. See [slint-integration.md](slint-integration.md#1-in-your-buildrs) and [signed-bars.md](signed-bars.md).
 
 ### Recommended Compiler Optimization Profile
 In your workspace root `Cargo.toml`, enable Link-Time Optimization (LTO):
@@ -210,7 +212,7 @@ cargo build --release --manifest-path chartmelogne-rs/Cargo.toml
 
 ### TypeScript Data Loaders & Node CLI (`chartmln`)
 ```typescript
-import { parseCandlesCsv, parseMarkersCsv, parseSeriesCsv, parseSeriesSpec } from 'chartmln';
+import { parseCandlesCsv, parseMarkersCsv, parseSeriesCsv, parseSeriesSpec } from '@wtrmlnv1/chartmln';
 
 const candleData = parseCandlesCsv(csvBytes);
 candles.setData(candleData);

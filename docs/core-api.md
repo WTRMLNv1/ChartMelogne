@@ -298,6 +298,13 @@ pub enum ChartType {
     Area,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewportMode {
+    Auto,
+    Manual,
+}
+```
+
 ---
 
 ## 7. Host-Provided Indicators (`HostIndicator`)
@@ -446,10 +453,44 @@ let hit: Option<MarkerHit> = store.hit_test_marker(
 let pos = compute_tooltip_placement(anchor_x, anchor_y, tip_w, tip_h, plot_w, plot_h, 10.0, 6.0);
 ```
 
+---
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ViewportMode {
-    Auto,
-    Manual,
+## 9. Shared Inset Padding (`Padding`, `PlotRect`)
+
+Defined in `chartmelogne_core::padding`.
+
+```rust
+pub struct Padding {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
 }
 ```
+
+- Constructors: `Padding::all(v)`, `Padding::symmetric(vertical, horizontal)`, `Padding::zero()`, `Padding::minimal_default()` (`8.0` logical px).
+- Helpers: `sanitized()`, `to_physical(dpr)`, `at_least(min_px)`, `inset_rect(width_px, height_px) -> PlotRect`.
+- `PlotRect` provides `is_empty()`, `right()`, `bottom()`, and `contains(px, py)`. Oversized padding clamps inner width/height to `0.0` (never negative).
+
+---
+
+## 10. Signed Bar Series & Overflow Bucketing (`bar_series`)
+
+Defined in `chartmelogne_core::bar_series`. See the full guide in [signed-bars.md](signed-bars.md).
+
+```rust
+pub const ZERO_STUB_HEIGHT_PX: f32 = 2.0;
+pub const DEFAULT_MIN_SLOT_PX: f32 = 4.0;
+
+pub enum AggregateFn { Sum, Mean, Last } // no Default
+
+pub enum Overflow {
+    MinMax, // default: one 1px column per physical pixel spanning [min(0, low), max(0, high)]
+    Aggregate { func: AggregateFn, min_slot_px: f32 },
+}
+```
+
+- `BarSeries::new(values, labels)` / `set_data(values, labels)`: validates optional label lengths (`BarSeriesError::LabelLengthMismatch`).
+- `bucket_bar_values(values, plot_width_px, overflow) -> BarBuckets` and `compute_bucket_range(&buckets) -> BarRange`: pure shared bucketing (no bucketing when bars already fit; ignores non-finite values; all-`NaN` buckets are `BarBucketValue::Missing`).
+- `BarSeries::compute_buckets`, `compute_layout`, `compute_layout_at_dpr`, `compute_layout_from_buckets`: pixel-snapped bar layout with `2px` zero stubs and `1px` minimum height for non-zero finite bars.
+- `BarSeriesLayout::hit_test_slot(px, py)`, `BarSeriesLayout::hit_test_bucket(px, py)`, and `BarSeries::hit_test_in_layout(&layout, px, py)`: padded-area hit-testing skipping missing buckets.

@@ -70,7 +70,7 @@ pub fn new(
     format: wgpu::TextureFormat
 ) -> Self
 ```
-Initializes all 4 WGSL shader pipelines (candle, grid, volume, line), uniform bind groups, static unit vertex buffers, and an initial 1x1 scratch texture.
+Initializes all 6 WGSL shader pipelines (`candle`, `grid`, `volume`, `line`, `indicator`, `marker`), uniform bind groups, static unit vertex buffers, and an initial 1x1 scratch texture.
 
 - `device`: Borrowed `wgpu::Device`.
 - `queue`: Borrowed `wgpu::Queue`.
@@ -163,11 +163,25 @@ Uploads marker instances (up and down triangles) directly to GPU instance buffer
 ```rust
 pub fn render(&mut self, encoder: &mut wgpu::CommandEncoder, view: &ViewParams)
 ```
-Renders all enabled elements (grid, volume, candles, line/area) into the internal texture using a single command encoder and single render pass.
+Renders all enabled elements (grid, volume, candles, line/area, indicators, markers) into the internal texture using a single command encoder and single render pass (delegates to `render_with_padding(..., None)`).
 
 - Computes visible index range `[first, last]` from `view.from_index`, `view.px_per_bar`, and viewport width with a 2-bar padding margin.
 - Off-screen bars are completely discarded by instancing range `first..(last + 1)`, requiring zero GPU vertex work for culled bars.
 - Reuses persistent grid vertex buffer without allocations.
+
+##### `render_with_padding`
+```rust
+pub fn render_with_padding(
+    &mut self,
+    encoder: &mut wgpu::CommandEncoder,
+    view: &ViewParams,
+    padding: Option<chartmelogne_core::padding::Padding>,
+)
+```
+Same as `render` with optional logical-pixel inset `Padding`:
+- Candlesticks keep zero padding when `padding` is `None`.
+- Line and Area charts always enforce at least half the stroke width internally so peaks are never clipped even with `Padding::zero()`.
+- If padding consumes the entire target, clears and draws nothing.
 
 #### Texture & State Accessors
 
@@ -370,6 +384,21 @@ All shader code is embedded as strings via `include_str!`:
 | `GRID_SHADER_SRC` | `grid.wgsl` | Screen-space horizontal/vertical grid line quads. |
 | `VOLUME_SHADER_SRC` | `volume.wgsl` | Instanced volume histogram bars anchored at the bottom edge. |
 | `LINE_SHADER_SRC` | `line.wgsl` | Instanced line segment extrusion and vertical area gradient polygon fill. |
+| `INDICATOR_SHADER_SRC` | `indicator.wgsl` | Instanced host indicator polylines with NaN gap clipping. |
+| `MARKER_SHADER_SRC` | `marker.wgsl` | Instanced up/down signal marker triangles with stacking. |
+| `BAR_SHADER_SRC` | `bar.wgsl` | Standalone signed bar renderer (`BarRenderer`): zero line, `2px` zero stubs, gapless `1px` `MinMax` overflow columns, and hover highlight. |
+
+---
+
+## `BarRenderer` (Standalone Signed Bars)
+
+`BarRenderer` (`chartmelogne_render::BarRenderer`) renders standalone signed bar series into an offscreen `wgpu::Texture` using `bar.wgsl`. See [signed-bars.md](signed-bars.md) for full details and overflow math.
+
+- `BarRenderer::new(device, queue, format)`
+- `set_buckets(&mut self, buckets: &BarBuckets)` — uploads precomputed bucket instances directly without re-bucketing (preferred for controllers).
+- `set_data(&mut self, series: &BarSeries)` — convenience wrapper that buckets for the current physical plot width and calls `set_buckets`.
+- `set_style(style: BarStyle)`, `set_dpr(dpr: f32)`, `set_hovered_index(index: Option<usize>)`, `set_background(color)`, `set_zero_line_color(color)`.
+- `resize(w_px, h_px)` and `render(&mut encoder)`.
 
 ### Instanced Candle Vertex Layout
 
