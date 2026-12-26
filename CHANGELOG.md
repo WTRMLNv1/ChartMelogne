@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-26
+
+### Added
+- Overflow handling for signed bar charts in `chartmelogne-core`, `chartmelogne-render`, `chartmelogne-slint`, and `@wtrmlnv1/chartmln`:
+  - `Overflow::MinMax` (default): one gapless `1px`-wide column per physical pixel spanning `[min(0, low), max(0, high)]` with separate positive/negative segments and dual-segment hover highlight.
+  - `Overflow::Aggregate { func, min_slot_px }`: equal-sized consecutive buckets (last may be smaller) when slot width would fall below `min_slot_px` (default `4.0` physical px). Requires explicit `AggregateFn` (`Sum`, `Mean`, or `Last`) with no default.
+  - Pure shared bucketing helpers (`bucket_bar_values`, `compute_bucket_range`, `BarSeries::compute_buckets`, `BarSeries::compute_layout_from_buckets`, `BarSeriesLayout::hit_test_bucket`, and TS equivalents `bucketBarValues`, `computeBucketRange`, `computeBarLayoutFromBuckets`, `hitTestBucket`).
+  - `BarRenderer::set_buckets(&BarBuckets)` so `BarChartController` owns bucketing in one place without re-bucketing on hover.
+  - Bucket tooltip formatting (`format_bucket_tooltip`): `"{first} – {last}"` when labeled, `"#{start+1}–{end}"` when unlabeled, combined value for aggregate mode, and `"{low} / {high}"` for minmax mode.
+- Seeded random 500-value `signed_bars` demo (`Mulberry32`) with a demo-only `MinMax` / `Aggregate: Sum` / `Mean` / `Last` toggle.
+- DPR `1.5`/`2.0`, exact-fit, overflow, `NaN`, uneven last bucket, aggregate function, tooltip, and caching tests across Rust and TypeScript.
+
+### Changed
+- `BarStyle` now includes `overflow` (default `Overflow::MinMax` / `{ mode: 'minmax' }`).
+- Buckets and layout are recomputed only when data, width, DPR, or layout options change — never on hover.
+- Updated `docs/signed-bars.md`, manifests, and documentation references to `1.4.0`.
+
+## [1.3.2] - 2026-12-26
+
+### Changed
+- Exported `chartmelogne-slint`'s `ui/` directory via Cargo `links = "chartmelogne-slint"` (`DEP_CHARTMELOGNE_SLINT_UI_DIR`) so downstream crates can consume `.slint` files directly from crates.io without vendoring `ui/`.
+- Updated `docs/slint-integration.md` to use `DEP_CHARTMELOGNE_SLINT_UI_DIR` with `with_include_paths`.
+- Made `.github/workflows/publish.yml` skip already-published npm and crates.io versions during tag releases.
+
 ## [1.3.1] - 2026-12-25
 
 ### Added
@@ -83,7 +107,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Performance
 - Single-pass `set_data`, O(1) `update_last`, allocation-free tick/volume formatting, persistent grid VBO, and fat-LTO release profile.
 
-[Unreleased]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.2...v1.4.0
+[1.3.2]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.2.0...v1.2.1

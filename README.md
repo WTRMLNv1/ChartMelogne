@@ -1,6 +1,6 @@
 <img src=".github/assets/chartmelogne-logo.svg">
 
-[![Version: v1.3.1](.github/assets/version.svg)]()
+[![Version: v1.4.0](.github/assets/version.svg)]()
 [![Typescript](.github/assets/ts.svg)]()
 [![Rust](.github/assets/rs.svg)]()
 

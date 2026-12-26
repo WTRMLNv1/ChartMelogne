@@ -1,4 +1,4 @@
-# Getting Started with ChartMelogne v1.3.1
+# Getting Started with ChartMelogne v1.4.0
 
 This guide explains how to integrate ChartMelogne into your application, whether you are building a web application with **TypeScript/JavaScript** or a native desktop application with **Rust**.
 
