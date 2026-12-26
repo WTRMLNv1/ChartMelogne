@@ -1,129 +1,125 @@
-<img src=".github/assets/chartmelogne-logo.svg">
+<img src=".github/assets/chartmelogne-logo.svg" alt="ChartMelogne">
 
-[![Version: v1.4.0](.github/assets/version.svg)]()
-[![Typescript](.github/assets/ts.svg)]()
-[![Rust](.github/assets/rs.svg)]()
+[![Version 1.4.0](.github/assets/version.svg)](https://github.com/WTRMLNv1/ChartMelogne/releases/latest)
+![TypeScript](.github/assets/ts.svg)
+![Rust](.github/assets/rs.svg)
 
-A high-performance, GPU-accelerated financial charting library available in two languages:
-- **Typescript (`chartmln`)**: standalone, zero-dependency library using WebGL2 and Canvas2D.
-- **Rust (`chartmelogne-rs`)**: Native desktop engine using `wgpu` and `Slint`
+**Fast, GPU-accelerated financial charts for the web and native desktop.**
+450,000 candles at 60 fps on integrated graphics, using about 20 MB.
 
-> Renders **450,000+ candlestick bars at a locked 60fps** on standard integrated GPUs with memory footprint around **21 MB**.
+[![Get it on crates.io](.github/assets/btn-crates.svg)](https://crates.io/crates/chartmelogne-slint)
+[![Get the npm package](.github/assets/btn-npm.svg)](https://github.com/WTRMLNv1/ChartMelogne/pkgs/npm/chartmln)
+[![Download for Windows](.github/assets/btn-windows.svg)](https://github.com/WTRMLNv1/ChartMelogne/releases/latest)
 
----
+| | Web | Native |
+| :--- | :--- | :--- |
+| **Package** | `@wtrmlnv1/chartmln` | `chartmelogne-core`, `-render`, `-slint` |
+| **Built with** | TypeScript, WebGL2, Canvas2D | Rust, `wgpu 30`, Slint 1.18 |
+| **Dependencies** | None at runtime | Cargo crates |
 
-## Features (Both versions)
+## New in 1.4
 
-- **Multiple Chart Types**: Candlestick (12 vertices/bar), Line, and Area (gradient fill) with instant runtime switching.
-- **Volume Histogram**: GPU-instanced volume bars with customizable height ratio, up/down coloring, and alpha blending.
-- **Host Technical Indicators**: Hardware-accelerated indicator lines (SMA, EMA, custom series) with NaN warmup tolerance and live HUD readouts.
-- **Visual Signal Markers**: Upward buy markers anchored below candle lows, downward sell markers above highs, multi-marker vertical stacking, auto timestamp mapping, plus (Rust) opaque marker IDs, structured host tooltips, zero-allocation spatial hit-testing, and hover/click callbacks.
-- **Interactive Navigation**: 2D panning, cursor-anchored horizontal zoom, Y-axis vertical zoom, and Auto/Manual Y-scale toggles.
-- **Rich Overlay**: Magnetic snapping crosshair, real-time axis badges, dashed last-price line, and header OHLCV bar.
-- **Calendar Time Axis**: Zero per-frame date allocation engine (`civilFromDays`) supporting Indian (375-bar), US (360-bar), and 24/7 crypto sessions.
-- **Signed Bar Series**: Standalone PnL/return bar charts (`BarSeries` / `SignedBarChart`) with shared `Padding`, `2px` zero stubs, `NaN` handling, hover tooltips, and `minmax` / `aggregate` (`sum`, `mean`, `last`) overflow bucketing.
-- **Standalone CLI & Data Loaders**: Both `chartmelogne` (Rust) and `chartmln` (TS/Node) accept host-supplied CSV / `CMLN` raw binary candles, `--markers`, `--series` (with AlgoMLN accent palette), TOML manifests, and live NDJSON `stdin` streams, plus headless `--screenshot <out.png>` in Rust.
+Signed bar charts now handle **more bars than pixels**:
 
----
+- **MinMax** (default): one column per pixel, so spikes never disappear.
+- **Aggregate**: groups bars by `Sum`, `Mean` or `Last`, with tooltips showing the range.
 
-## ⚡ Benchmarks (450,000 1-Minute Bars)
+## Features
 
-Measured on an **11th Gen Intel Core i5-1145G7** with integrated Intel Iris Xe Graphics:
+- **Charts:** candlestick, line, area and volume, switchable at runtime
+- **Signed bars:** PnL and returns, with hover tooltips, padding and distinct zero/missing values
+- **Indicators:** plot your own SMA, EMA or custom series
+- **Markers:** stacked buy/sell signals, mapped by index or timestamp. Rust adds tooltips, hover and click events
+- **Navigation:** pan, zoom, auto/manual Y scale, snapping crosshair and OHLCV readout
+- **Time axis:** Indian, US and 24/7 sessions
+- **CLI:** CSV, binary, TOML and live NDJSON input. Rust can also save headless PNGs
 
-### TypeScript Web Version (`chartmln` - WebGL2)
+## Quick start
 
-| Metric | Target Gate | Measured | Status |
-| :--- | :--- | :--- | :--- |
-| **`setData` to First Paint** | < 150 ms | **42.10 ms** (includes GPU sync) | **PASSED** |
-| **Live Tick to Painted** | < 4.0 ms | **3.10 ms** (0.69 µs CPU time) | **PASSED** |
-| **Append Bar Latency** | < 1.0 ms | **0.62 ms** (0.25 µs CPU time) | **PASSED** |
-| **Total Memory Footprint** | < 60 MB | **19.36 MB** (Store: 12.49 MB, GPU VBO: 6.87 MB) | **PASSED** |
-| **Full Zoom-Out Pan / Zoom** | 60 FPS | **60 FPS** (solid vsync, 0 dropped frames) | **PASSED** |
-| **Auto-Y Viewport Query** | < 0.5 ms | **1.3 µs** ($O(\text{blocks})$ summary index) | **PASSED** |
+### Web
 
-### Rust Native Version (`chartmelogne-rs` - `wgpu 30` + Slint)
+The package is hosted on **GitHub Packages**, which needs a token even for public packages. Create a [classic token](https://github.com/settings/tokens) with `read:packages`, then add this to your `.npmrc`:
 
-| Metric | Target Gate | Measured | Status |
-| :--- | :--- | :--- | :--- |
-| **`set_data` to First Paint** | < 150 ms | **26.72 ms** (18.46 ms CPU packing) | **PASSED** |
-| **Live Tick to Painted** | < 4.0 ms | **0.74 ms** (p95: 0.74 ms, p50: 0.34 ms) | **PASSED** |
-| **Append Bar Latency** | < 1.0 ms | **0.65 ms** (p95: 0.65 ms, p50: 0.36 ms) | **PASSED** |
-| **Total Memory Footprint** | < 60 MB | **20.49 MB** (Store: 12.49 MB, GPU VBO: 8.00 MB) | **PASSED** |
-| **Full Zoom-Out Pan / Zoom** | 60 FPS | **58–60 FPS** (avg frame: 0.91–1.06 ms) | **PASSED** |
-| **Auto-Y Viewport Query** | < 0.5 ms | **1.0 µs** ($O(\text{blocks})$ summary index) | **PASSED** |
-
----
-
-## 📦 Quick Start
-
-### TypeScript Web
-
-```typescript
-import { createChart, darkTheme } from '@wtrmlnv1/chartmln';
-
-const chart = createChart(document.getElementById('chart')!, {
-  theme: darkTheme,
-  chartType: 'candlestick',
-  showVolume: true,
-});
-
-const candles = chart.addCandles({ capacity: 500_000 });
-candles.setData({ time, open, high, low, close, volume });
-
-// Real-time tick update (< 1 µs CPU time)
-candles.updateLast({ time, open, high, low, close, volume });
+```ini
+@wtrmlnv1:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
 ```
 
-### Rust Native
+Set `GITHUB_TOKEN` in your environment (don't commit the token itself), then:
+
+```bash
+npm install @wtrmlnv1/chartmln
+```
+
+```typescript
+import { createChart, darkTheme, generateSyntheticCandles } from '@wtrmlnv1/chartmln';
+
+// The container needs a height, e.g. <div id="chart" style="height: 500px"></div>
+const chart = createChart(document.getElementById('chart')!, { theme: darkTheme });
+
+const candles = chart.addCandles({ capacity: 500_000 });
+candles.setData(generateSyntheticCandles({ count: 10_000 })); // swap in your data
+```
+
+Signed bars draw on a `<canvas>`:
+
+```typescript
+import { createBarChart } from '@wtrmlnv1/chartmln';
+
+const bars = createBarChart(document.getElementById('pnl') as HTMLCanvasElement);
+bars.resize(460, 220);
+bars.setData({ values: [1240, -480, 0, 2100], labels: ['Mon', 'Tue', 'Wed', 'Thu'] });
+```
+
+### Rust
+
+```bash
+cargo add chartmelogne-core chartmelogne-slint
+```
 
 ```rust
-use chartmelogne_core::types::ChartType;
+use chartmelogne_core::synthetic::{generate_synthetic_candles, SyntheticDataOptions};
 use chartmelogne_slint::{run_chart_app, ChartAppConfig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = ChartAppConfig {
-        candle_data,
-        chart_type: ChartType::Candlestick,
-        show_volume: true,
+    let candle_data = generate_synthetic_candles(SyntheticDataOptions {
+        count: 10_000,
         ..Default::default()
-    };
-    run_chart_app(config)?;
+    });
+
+    run_chart_app(ChartAppConfig { candle_data, ..Default::default() })?;
     Ok(())
 }
 ```
 
-### Standalone CLI (`chartmelogne` / `chartmln`)
+### Command line
+
+No code needed. Download the Windows zip from [Releases](https://github.com/WTRMLNv1/ChartMelogne/releases/latest), or run `cargo install chartmelogne-slint`.
 
 ```bash
-# CSV candles + markers + indicator series
+chartmelogne SBIN.csv
 chartmelogne SBIN.csv --markers trades.csv --series ema20.csv:overlay,color=blue,column=ema
-
-# TOML manifest
+chartmelogne SBIN.csv --screenshot out.png
 chartmelogne chart.toml
-
-# Live NDJSON from stdin
-chartmelogne -
-
-# Headless PNG screenshot (Rust)
-chartmelogne SBIN.csv --markers trades.csv --screenshot out.png --backend dx12
 ```
 
----
+## Performance
 
-## 📚 Documentation
+450,000 one-minute bars on an Intel i5-1145G7 (Iris Xe):
 
-Detailed guides and API references are available in the [`docs/`](docs/) directory:
+| Metric | Web | Rust | Target |
+| :--- | ---: | ---: | ---: |
+| Load to first paint | 42.10 ms | 26.72 ms | < 150 ms |
+| Live tick to painted | 3.10 ms | 0.74 ms | < 4 ms |
+| Append a bar | 0.62 ms | 0.65 ms | < 1 ms |
+| Auto-Y query | 1.3 µs | 1.0 µs | < 500 µs |
+| Memory | 19.36 MB | 20.49 MB | < 60 MB |
+| Full zoom-out pan/zoom | 60 fps | 58–60 fps | 60 fps |
 
-- [**Documentation Home**](docs/index.md)
-- [**Getting Started (Web & Rust)**](docs/getting-started.md)
-- [**TypeScript Web API Reference**](docs/web-api.md)
-- [**Rust Core API Reference**](docs/core-api.md)
-- [**Rust Renderer Reference**](docs/render-api.md)
-- [**Slint UI Integration Guide**](docs/slint-integration.md)
-- [**Signed Bar Series**](docs/signed-bars.md)
+## Docs
 
----
+[Getting started](docs/getting-started.md) · [Web API](docs/web-api.md) · [Core API](docs/core-api.md) · [Renderer](docs/render-api.md) · [Slint](docs/slint-integration.md) · [Signed bars](docs/signed-bars.md) · [Changelog](CHANGELOG.md)
 
-## 📄 License
+## License
 
-Licensed under the **WTRMLN Non-Commercial Software License v1.0**. Free for non-commercial use, research, and modification. Commercial use requires prior written permission. See [LICENSE](LICENSE) for details.
+[WTRMLN Non-Commercial Software License v1.0](LICENSE). Free for non-commercial use, research and modification. Commercial use needs written permission.

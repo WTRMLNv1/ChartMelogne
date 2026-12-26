@@ -1,0 +1,27 @@
+<svg width="78" height="38" viewBox="0 0 78 38" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_229_23)">
+<rect width="64" height="24" transform="translate(7 7)" fill="black"/>
+<path d="M13 24V14H15V16H17V18H19V20H21V14H23V24H21V22H19V20H17V18H15V24H13ZM27 24V14H33V16H35V18H33V20H29V24H27ZM29 18H32.92V16H29V18ZM39 24V14H41V16H43V18H45V20H43V18H41V24H39ZM47 24V18H45V16H47V14H49V24H47Z" fill="white"/>
+<rect x="55" y="14.2" width="1.2" height="9.6" fill="white"/>
+<rect x="65.8" y="20.2" width="1.2" height="3.6" fill="white"/>
+<rect x="56.2" y="23.8" width="9.6" height="1.2" fill="white"/>
+<rect x="56.2" y="13" width="3.6" height="1.2" fill="white"/>
+<rect x="61" y="13" width="6" height="1.2" fill="white"/>
+<rect x="65.8" y="13" width="1.2" height="6" fill="white"/>
+<rect x="64.5999" y="14.2" width="1.2" height="1.2" fill="white"/>
+<rect x="63.4001" y="15.4001" width="1.2" height="1.2" fill="white"/>
+<rect x="62.2" y="16.5999" width="1.2" height="1.2" fill="white"/>
+<rect x="61" y="17.8" width="1.2" height="1.2" fill="white"/>
+<rect x="59.8" y="19" width="1.2" height="1.2" fill="white"/>
+<rect width="7" height="7" fill="black"/>
+<rect y="31" width="7" height="7" fill="black"/>
+<rect x="71" y="31" width="7" height="7" fill="black"/>
+<rect x="71" width="7" height="7" fill="black"/>
+</g>
+<rect x="1" y="1" width="76" height="36" stroke="black" stroke-width="2"/>
+<defs>
+<clipPath id="clip0_229_23">
+<rect width="78" height="38" fill="white"/>
+</clipPath>
+</defs>
+</svg>

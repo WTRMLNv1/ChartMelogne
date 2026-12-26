@@ -1,0 +1,27 @@
+<svg width="130" height="38" viewBox="0 0 130 38" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_229_2)">
+<rect width="116" height="24" transform="translate(7 7)" fill="black"/>
+<path d="M19 18V16H15V14H19V16H21V18H19ZM15 24V22H13V16H15V22H19V24H15ZM19 22V20H21V22H19ZM25 24V14H31V16H33V18H31V22H33V24H31V22H29V20H27V24H25ZM27 18H30.92V16H27V18ZM37 24V16H39V14H43V16H45V24H43V20H39V24H37ZM39 18H43V16.08H39V18ZM51 24V16H49V14H55V16H53V24H51ZM59 24V14H65V16H61V18H65V20H61V22H65V24H59ZM71 16V14H77V16H71ZM75 22V20H71V18H69V16H71V18H75V20H77V22H75ZM69 24V22H75V24H69ZM81 24V22H83V24H81ZM87 24V14H89V24H87ZM95 24V22H93V16H95V14H99V16H101V22H99V24H95ZM95 21.92H99V16.08H95V21.92Z" fill="white"/>
+<rect x="107" y="14.2" width="1.2" height="9.6" fill="white"/>
+<rect x="117.8" y="20.2" width="1.2" height="3.6" fill="white"/>
+<rect x="108.2" y="23.8" width="9.6" height="1.2" fill="white"/>
+<rect x="108.2" y="13" width="3.6" height="1.2" fill="white"/>
+<rect x="113" y="13" width="6" height="1.2" fill="white"/>
+<rect x="117.8" y="13" width="1.2" height="6" fill="white"/>
+<rect x="116.6" y="14.2" width="1.2" height="1.2" fill="white"/>
+<rect x="115.4" y="15.4001" width="1.2" height="1.2" fill="white"/>
+<rect x="114.2" y="16.5999" width="1.2" height="1.2" fill="white"/>
+<rect x="113" y="17.8" width="1.2" height="1.2" fill="white"/>
+<rect x="111.8" y="19" width="1.2" height="1.2" fill="white"/>
+<rect width="7" height="7" fill="black"/>
+<rect y="31" width="7" height="7" fill="black"/>
+<rect x="123" y="31" width="7" height="7" fill="black"/>
+<rect x="123" width="7" height="7" fill="black"/>
+</g>
+<rect x="1" y="1" width="128" height="36" stroke="black" stroke-width="2"/>
+<defs>
+<clipPath id="clip0_229_2">
+<rect width="130" height="38" fill="white"/>
+</clipPath>
+</defs>
+</svg>
