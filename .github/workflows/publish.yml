@@ -34,7 +34,17 @@ jobs:
         run: npm run build --workspace=web
 
       - name: Publish @wtrmlnv1/chartmln to GitHub Packages
-        run: npm publish --workspace=web
+        shell: bash
+        run: |
+          PKG_VERSION=$(node -p "require('./web/package.json').version")
+          if OUTPUT=$(npm view "@wtrmlnv1/chartmln@${PKG_VERSION}" version 2>&1); then
+            echo "Skipping @wtrmlnv1/chartmln@${PKG_VERSION} (already published)"
+          elif echo "$OUTPUT" | grep -qiE "E404|404 Not Found"; then
+            npm publish --workspace=web
+          else
+            echo "$OUTPUT" >&2
+            exit 1
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -96,7 +106,28 @@ jobs:
           workspaces: chartmelogne-rs
 
       - name: Publish crates to crates.io
-        run: cargo publish --manifest-path chartmelogne-rs/Cargo.toml --workspace --exclude chartmelogne-bench
+        shell: pwsh
+        run: |
+          $crates = @(
+            @{ Name = "chartmelogne-core"; Manifest = "chartmelogne-rs/crates/core/Cargo.toml" },
+            @{ Name = "chartmelogne-render"; Manifest = "chartmelogne-rs/crates/render/Cargo.toml" },
+            @{ Name = "chartmelogne-slint"; Manifest = "chartmelogne-rs/crates/slint/Cargo.toml" }
+          )
+          foreach ($c in $crates) {
+            $line = Select-String -Path $c.Manifest -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            $ver = $line.Matches.Groups[1].Value
+            $url = "https://crates.io/api/v1/crates/$($c.Name)/$ver"
+            $resp = Invoke-WebRequest -Uri $url -Method Get -SkipHttpErrorCheck -Headers @{ "User-Agent" = "ChartMelogne-CI (https://github.com/WTRMLNv1/ChartMelogne)" }
+            if ($resp.StatusCode -eq 200) {
+              Write-Host "Skipping $($c.Name) v$ver (already published on crates.io)"
+            } elseif ($resp.StatusCode -eq 404) {
+              Write-Host "Publishing $($c.Name) v$ver..."
+              cargo publish --manifest-path chartmelogne-rs/Cargo.toml -p $c.Name
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } else {
+              throw "Unexpected HTTP $($resp.StatusCode) checking $url"
+            }
+          }
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 

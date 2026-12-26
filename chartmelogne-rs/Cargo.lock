@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "chartmelogne-slint"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "bytemuck",
  "chartmelogne-core",

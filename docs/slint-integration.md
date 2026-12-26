@@ -77,12 +77,27 @@ Slint handles the windowing, event routing, and vector overlays (crosshairs, pri
 
 ## How to Embed `ChartWidget` in Your Project
 
-### 1. In Your `.slint` File
+### 1. In Your `build.rs`
+
+`chartmelogne-slint` exports its `ui/` directory via Cargo `links` metadata (`DEP_CHARTMELOGNE_SLINT_UI_DIR`). Pass it to `slint_build::CompilerConfiguration::with_include_paths` so your `.slint` files can import widgets directly from the crates.io package without vendoring `ui/`:
+
+```rust
+let chart_ui_dir = std::path::PathBuf::from(
+    std::env::var_os("DEP_CHARTMELOGNE_SLINT_UI_DIR")
+        .expect("chartmelogne-slint did not export ui_dir"),
+);
+let config = slint_build::CompilerConfiguration::new()
+    .with_include_paths(vec![chart_ui_dir]);
+slint_build::compile_with_config("ui/app.slint", config)
+    .expect("Failed to compile Slint UI");
+```
+
+### 2. In Your `.slint` File
 
 Import `ChartWidget` and drop it anywhere in your window layout:
 
 ```slint
-import { ChartWidget, PriceTickUi, TimeTickUi } from "chartmelogne_slint/ui/chart_widget.slint";
+import { ChartWidget, PriceTickUi, TimeTickUi } from "chart_widget.slint";
 
 export component MyTradingApp inherits Window {
     title: "My Custom App";
@@ -117,7 +132,7 @@ export component MyTradingApp inherits Window {
 }
 ```
 
-### 2. In Your `main.rs` (Connecting the Controller in 1 Line)
+### 3. In Your `main.rs` (Connecting the Controller in 1 Line)
 
 Use the `attach_chart_controller!` macro to automatically attach all event handlers, auto-Y scaling, tick computations, and the wgpu 30 rendering loop:
 
