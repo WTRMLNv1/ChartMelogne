@@ -8,6 +8,10 @@ struct BarUniforms {
     y_max: f32,
     show_zero_line: f32,
     hovered_index: f32,
+    is_minmax_columns: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
     positive_color: vec4<f32>,
     negative_color: vec4<f32>,
     zero_stub_color: vec4<f32>,
@@ -60,13 +64,20 @@ fn vs_bar(in: VertexInput, inst: InstanceInput) -> VertexOutput {
     let plot_bottom = plot_top + u.plot_size.y;
 
     let slot = inst.data.x;
-    let slot_w = u.plot_size.x / u.count;
-    let gap = clamp(u.gap_ratio, 0.0, 0.999);
-    let raw_bar_w = slot_w * (1.0 - gap);
-    let raw_x0 = plot_left + slot * slot_w + slot_w * gap * 0.5;
     let max_x0 = max(plot_left, plot_right - 1.0);
-    let x0 = clamp(round(raw_x0), plot_left, max_x0);
-    let x1 = min(plot_right, max(x0 + 1.0, round(raw_x0 + raw_bar_w)));
+    var x0 = plot_left;
+    var x1 = plot_right;
+    if (u.is_minmax_columns > 0.5) {
+        x0 = clamp(plot_left + slot, plot_left, max_x0);
+        x1 = min(plot_right, x0 + 1.0);
+    } else {
+        let slot_w = u.plot_size.x / u.count;
+        let gap = clamp(u.gap_ratio, 0.0, 0.999);
+        let raw_bar_w = slot_w * (1.0 - gap);
+        let raw_x0 = plot_left + slot * slot_w + slot_w * gap * 0.5;
+        x0 = clamp(round(raw_x0), plot_left, max_x0);
+        x1 = min(plot_right, max(x0 + 1.0, round(raw_x0 + raw_bar_w)));
+    }
 
     let span = max(u.y_max - u.y_min, 1e-6);
     let zero_y = clamp(plot_top + round((u.y_max / span) * u.plot_size.y), plot_top, plot_bottom);

@@ -4,6 +4,357 @@ use std::fmt;
 /// Default height (in device pixels) for a zero-value flat stub.
 pub const ZERO_STUB_HEIGHT_PX: f32 = 2.0;
 
+/// Default minimum slot width (bar plus gap, in physical pixels) for [`Overflow::Aggregate`].
+pub const DEFAULT_MIN_SLOT_PX: f32 = 4.0;
+
+/// Aggregation function used when [`Overflow::Aggregate`] groups consecutive values.
+///
+/// There is intentionally no `Default` implementation so callers specify semantics explicitly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AggregateFn {
+    Sum,
+    Mean,
+    Last,
+}
+
+/// Strategy for handling bar series with more values than fit in the plot width.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Overflow {
+    /// Draw one column per physical pixel spanning `[min(0, low), max(0, high)]`.
+    MinMax,
+    /// Group consecutive values into equal-sized buckets (last may be smaller) so each slot
+    /// is at least `min_slot_px` physical pixels wide.
+    Aggregate {
+        func: AggregateFn,
+        min_slot_px: f32,
+    },
+}
+
+impl Overflow {
+    /// Construct [`Overflow::Aggregate`] using [`DEFAULT_MIN_SLOT_PX`] (`4.0`).
+    #[inline]
+    pub const fn aggregate(func: AggregateFn) -> Self {
+        Self::Aggregate {
+            func,
+            min_slot_px: DEFAULT_MIN_SLOT_PX,
+        }
+    }
+}
+
+impl Default for Overflow {
+    fn default() -> Self {
+        Self::MinMax
+    }
+}
+
+/// Aggregated or raw value represented by a single [`BarBucket`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BarBucketValue {
+    /// All values in the bucket were non-finite (`NaN` / `±inf`).
+    Missing,
+    /// A single value (unbucketed bar or aggregated result).
+    Single(f64),
+    /// Lowest and highest finite values inside a physical-pixel minmax column.
+    MinMax { low: f64, high: f64 },
+}
+
+/// A single rendered slot produced by [`bucket_bar_values`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarBucket {
+    /// Slot index in the bucketed series (equals raw index when unbucketed).
+    pub slot: usize,
+    /// Inclusive start index into the original `values` slice.
+    pub start_index: usize,
+    /// Exclusive end index into the original `values` slice.
+    pub end_index: usize,
+    /// Value payload for this slot.
+    pub value: BarBucketValue,
+}
+
+impl BarBucket {
+    #[inline]
+    pub fn is_missing(&self) -> bool {
+        matches!(self.value, BarBucketValue::Missing)
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.end_index.saturating_sub(self.start_index)
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Output of the pure bucketing stage, shared by layout, GPU rendering, and hit-testing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BarBuckets {
+    /// `true` when values were grouped due to overflow; `false` when drawn 1:1.
+    pub is_bucketed: bool,
+    /// `true` when rendered as gapless 1-physical-pixel minmax columns.
+    pub is_minmax_columns: bool,
+    /// Contiguous slots covering `[0, values.len())`.
+    pub buckets: Vec<BarBucket>,
+    /// Value range computed from the bucketed values, always anchored to include `0.0`.
+    pub range: BarRange,
+}
+
+impl BarBuckets {
+    #[inline]
+    pub fn total_slots(&self) -> usize {
+        self.buckets.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.buckets.is_empty()
+    }
+
+    #[inline]
+    pub fn get(&self, slot: usize) -> Option<&BarBucket> {
+        self.buckets.get(slot)
+    }
+
+    /// Build compact GPU instances `[slot_index, value]` from these buckets.
+    ///
+    /// For [`BarBucketValue::MinMax`], emits separate positive/negative segments (or a single
+    /// `0.0` stub when `low == 0.0 && high == 0.0`). Missing buckets are skipped.
+    pub fn gpu_instances(&self) -> Vec<BarGpuInstance> {
+        let mut instances = Vec::with_capacity(self.buckets.len());
+        for bucket in &self.buckets {
+            let slot_index = bucket.slot as f32;
+            match bucket.value {
+                BarBucketValue::Missing => {}
+                BarBucketValue::Single(v) => {
+                    instances.push(BarGpuInstance {
+                        slot_index,
+                        value: v as f32,
+                    });
+                }
+                BarBucketValue::MinMax { low, high } => {
+                    if high > 0.0 {
+                        instances.push(BarGpuInstance {
+                            slot_index,
+                            value: high as f32,
+                        });
+                    }
+                    if low < 0.0 {
+                        instances.push(BarGpuInstance {
+                            slot_index,
+                            value: low as f32,
+                        });
+                    }
+                    if low == 0.0 && high == 0.0 {
+                        instances.push(BarGpuInstance {
+                            slot_index,
+                            value: 0.0,
+                        });
+                    }
+                }
+            }
+        }
+        instances
+    }
+}
+
+/// Compute the zero-anchored value range from bucketed values.
+///
+/// - `min = min(0, lowest finite bucket value)`
+/// - `max = max(0, highest finite bucket value)`
+/// - If both are zero (empty, all-zero, or all-missing), returns `[0.0, 1.0]`.
+pub fn compute_bucket_range(buckets: &[BarBucket]) -> BarRange {
+    let mut min = 0.0_f64;
+    let mut max = 0.0_f64;
+
+    for bucket in buckets {
+        match bucket.value {
+            BarBucketValue::Missing => {}
+            BarBucketValue::Single(v) => {
+                if !v.is_finite() {
+                    continue;
+                }
+                if v < min {
+                    min = v;
+                }
+                if v > max {
+                    max = v;
+                }
+            }
+            BarBucketValue::MinMax { low, high } => {
+                if low.is_finite() && low < min {
+                    min = low;
+                }
+                if high.is_finite() && high > max {
+                    max = high;
+                }
+            }
+        }
+    }
+
+    if min == 0.0 && max == 0.0 {
+        max = 1.0;
+    }
+
+    BarRange { min, max }
+}
+
+/// Pure bucketing function shared by CPU layout, GPU rendering, and hit-testing.
+///
+/// `plot_width_px` must be the inner plot width in **physical** pixels (after DPR-scaled padding).
+/// When values already fit without overflowing, no bucketing is performed and slots map 1:1.
+pub fn bucket_bar_values(values: &[f64], plot_width_px: f32, overflow: Overflow) -> BarBuckets {
+    let n = values.len();
+    if n == 0 {
+        return BarBuckets {
+            is_bucketed: false,
+            is_minmax_columns: false,
+            buckets: Vec::new(),
+            range: BarRange { min: 0.0, max: 1.0 },
+        };
+    }
+
+    let make_unbucketed = || {
+        let mut buckets = Vec::with_capacity(n);
+        for (i, &v) in values.iter().enumerate() {
+            let value = if v.is_finite() {
+                BarBucketValue::Single(v)
+            } else {
+                BarBucketValue::Missing
+            };
+            buckets.push(BarBucket {
+                slot: i,
+                start_index: i,
+                end_index: i + 1,
+                value,
+            });
+        }
+        let range = compute_bucket_range(&buckets);
+        BarBuckets {
+            is_bucketed: false,
+            is_minmax_columns: false,
+            buckets,
+            range,
+        }
+    };
+
+    if !plot_width_px.is_finite() || plot_width_px <= 0.0 {
+        return make_unbucketed();
+    }
+
+    match overflow {
+        Overflow::MinMax => {
+            let max_cols = (plot_width_px.floor() as usize).max(1);
+            if n <= max_cols {
+                return make_unbucketed();
+            }
+
+            let mut buckets = Vec::with_capacity(max_cols);
+            for col in 0..max_cols {
+                let start = ((col as u128 * n as u128) / max_cols as u128) as usize;
+                let end = (((col + 1) as u128 * n as u128) / max_cols as u128) as usize;
+
+                let mut low = f64::INFINITY;
+                let mut high = f64::NEG_INFINITY;
+                let mut has_finite = false;
+
+                for &v in &values[start..end] {
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    has_finite = true;
+                    if v < low {
+                        low = v;
+                    }
+                    if v > high {
+                        high = v;
+                    }
+                }
+
+                let value = if has_finite {
+                    BarBucketValue::MinMax { low, high }
+                } else {
+                    BarBucketValue::Missing
+                };
+                buckets.push(BarBucket {
+                    slot: col,
+                    start_index: start,
+                    end_index: end,
+                    value,
+                });
+            }
+
+            let range = compute_bucket_range(&buckets);
+            BarBuckets {
+                is_bucketed: true,
+                is_minmax_columns: true,
+                buckets,
+                range,
+            }
+        }
+        Overflow::Aggregate { func, min_slot_px } => {
+            let min_slot = if min_slot_px.is_finite() && min_slot_px > 0.0 {
+                min_slot_px as f64
+            } else {
+                DEFAULT_MIN_SLOT_PX as f64
+            };
+            let max_slots = ((plot_width_px as f64 / min_slot).floor() as usize).max(1);
+            if n <= max_slots {
+                return make_unbucketed();
+            }
+
+            let bucket_size = n.div_ceil(max_slots);
+            let bucket_count = n.div_ceil(bucket_size);
+            let mut buckets = Vec::with_capacity(bucket_count);
+
+            for b in 0..bucket_count {
+                let start = b * bucket_size;
+                let end = (start + bucket_size).min(n);
+
+                let mut sum = 0.0_f64;
+                let mut count = 0_usize;
+                let mut last = 0.0_f64;
+
+                for &v in &values[start..end] {
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    sum += v;
+                    count += 1;
+                    last = v;
+                }
+
+                let value = if count == 0 {
+                    BarBucketValue::Missing
+                } else {
+                    let combined = match func {
+                        AggregateFn::Sum => sum,
+                        AggregateFn::Mean => sum / count as f64,
+                        AggregateFn::Last => last,
+                    };
+                    BarBucketValue::Single(combined)
+                };
+
+                buckets.push(BarBucket {
+                    slot: b,
+                    start_index: start,
+                    end_index: end,
+                    value,
+                });
+            }
+
+            let range = compute_bucket_range(&buckets);
+            BarBuckets {
+                is_bucketed: true,
+                is_minmax_columns: false,
+                buckets,
+                range,
+            }
+        }
+    }
+}
+
 /// Error returned when constructing or updating a [`BarSeries`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BarSeriesError {
@@ -136,11 +487,17 @@ impl BarSeries {
         self.compute_layout_at_dpr(width_px, height_px, 1.0, style)
     }
 
+    /// Bucket `self.values` for an inner plot width in **physical** pixels.
+    #[inline]
+    pub fn compute_buckets(&self, plot_width_px: f32, overflow: Overflow) -> BarBuckets {
+        bucket_bar_values(&self.values, plot_width_px, overflow)
+    }
+
     /// Compute pixel-snapped bar rectangles in top-left device pixel coordinates,
     /// applying `style.padding` scaled by `dpr`.
     ///
     /// - If the padded plot area is empty, returns no bars (never negative sizes).
-    /// - `NaN` (and non-finite) values produce no bar.
+    /// - `NaN` (and non-finite) values / all-NaN buckets produce no bar.
     /// - `0.0` values produce a `2px` grey stub centered on the zero baseline.
     /// - Any non-zero finite value is guaranteed at least `1.0` px of height.
     pub fn compute_layout_at_dpr(
@@ -150,12 +507,28 @@ impl BarSeries {
         dpr: f32,
         style: &BarStyle,
     ) -> BarSeriesLayout {
-        let range = self.value_range();
         let pad = style.padding.to_physical(dpr);
         let plot_rect = pad.inset_rect(width_px, height_px);
-        let n = self.values.len();
+        let buckets = bucket_bar_values(&self.values, plot_rect.width, style.overflow);
+        Self::compute_layout_from_buckets(width_px, height_px, dpr, style, buckets)
+    }
 
-        if n == 0 || plot_rect.is_empty() {
+    /// Compute pixel-snapped bar rectangles reusing precomputed [`BarBuckets`].
+    pub fn compute_layout_from_buckets(
+        width_px: f32,
+        height_px: f32,
+        dpr: f32,
+        style: &BarStyle,
+        buckets: BarBuckets,
+    ) -> BarSeriesLayout {
+        let pad = style.padding.to_physical(dpr);
+        let plot_rect = pad.inset_rect(width_px, height_px);
+        let range = buckets.range;
+        let total_slots = buckets.total_slots();
+        let is_bucketed = buckets.is_bucketed;
+        let is_minmax_columns = buckets.is_minmax_columns;
+
+        if total_slots == 0 || plot_rect.is_empty() {
             let span = range.span();
             let zero_y = (plot_rect.y + ((range.max / span) * plot_rect.height as f64) as f32)
                 .round()
@@ -168,7 +541,10 @@ impl BarSeries {
                 zero_y,
                 slot_width: 0.0,
                 bar_width: 0.0,
-                total_slots: n,
+                total_slots,
+                is_bucketed,
+                is_minmax_columns,
+                buckets,
                 bars: Vec::new(),
             };
         }
@@ -179,8 +555,16 @@ impl BarSeries {
             0.0
         };
 
-        let slot_width = plot_rect.width / n as f32;
-        let raw_bar_width = slot_width * (1.0 - gap);
+        let slot_width = if is_minmax_columns {
+            1.0
+        } else {
+            plot_rect.width / total_slots as f32
+        };
+        let raw_bar_width = if is_minmax_columns {
+            1.0
+        } else {
+            slot_width * (1.0 - gap)
+        };
         let span = range.span();
         let plot_top = plot_rect.y;
         let plot_bottom = plot_rect.bottom();
@@ -190,22 +574,8 @@ impl BarSeries {
         let zero_y = (plot_top + (((range.max / span) * plot_rect.height as f64).round() as f32))
             .clamp(plot_top, plot_bottom);
 
-        let mut bars = Vec::with_capacity(n);
-        for (index, &value) in self.values.iter().enumerate() {
-            if !value.is_finite() {
-                continue;
-            }
-
-            let raw_x0 = plot_left + index as f32 * slot_width + slot_width * gap * 0.5;
-            let max_x0 = (plot_right - 1.0).max(plot_left);
-            let x0 = raw_x0.round().clamp(plot_left, max_x0);
-            let x1 = (raw_x0 + raw_bar_width)
-                .round()
-                .max(x0 + 1.0)
-                .min(plot_right);
-            let width = (x1 - x0).max(if plot_rect.width >= 1.0 { 1.0 } else { 0.0 });
-
-            let (y, height, is_zero_stub) = if value > 0.0 {
+        let compute_segment = |value: f64| -> (f32, f32, bool) {
+            if value > 0.0 {
                 let raw_top = (plot_top
                     + (((range.max - value) / span) * plot_rect.height as f64).round() as f32)
                     .clamp(plot_top, plot_bottom);
@@ -241,18 +611,87 @@ impl BarSeries {
                 let max_top = (plot_bottom - stub_h).max(plot_top);
                 let top = (zero_y - (stub_h * 0.5).floor()).clamp(plot_top, max_top);
                 (top, stub_h, true)
+            }
+        };
+
+        let mut bars = Vec::with_capacity(total_slots);
+        for bucket in &buckets.buckets {
+            let index = bucket.slot;
+            let (x0, width) = if is_minmax_columns {
+                let max_x0 = (plot_right - 1.0).max(plot_left);
+                let x0 = (plot_left + index as f32).clamp(plot_left, max_x0);
+                let x1 = (x0 + 1.0).min(plot_right);
+                let width = (x1 - x0).max(if plot_rect.width >= 1.0 { 1.0 } else { 0.0 });
+                (x0, width)
+            } else {
+                let raw_x0 = plot_left + index as f32 * slot_width + slot_width * gap * 0.5;
+                let max_x0 = (plot_right - 1.0).max(plot_left);
+                let x0 = raw_x0.round().clamp(plot_left, max_x0);
+                let x1 = (raw_x0 + raw_bar_width)
+                    .round()
+                    .max(x0 + 1.0)
+                    .min(plot_right);
+                let width = (x1 - x0).max(if plot_rect.width >= 1.0 { 1.0 } else { 0.0 });
+                (x0, width)
             };
 
-            bars.push(BarRect {
-                index,
-                value,
-                x: x0,
-                y,
-                width,
-                height,
-                is_positive: value >= 0.0,
-                is_zero_stub,
-            });
+            match bucket.value {
+                BarBucketValue::Missing => {}
+                BarBucketValue::Single(value) => {
+                    let (y, height, is_zero_stub) = compute_segment(value);
+                    bars.push(BarRect {
+                        index,
+                        value,
+                        x: x0,
+                        y,
+                        width,
+                        height,
+                        is_positive: value >= 0.0,
+                        is_zero_stub,
+                    });
+                }
+                BarBucketValue::MinMax { low, high } => {
+                    if high > 0.0 {
+                        let (y, height, is_zero_stub) = compute_segment(high);
+                        bars.push(BarRect {
+                            index,
+                            value: high,
+                            x: x0,
+                            y,
+                            width,
+                            height,
+                            is_positive: true,
+                            is_zero_stub,
+                        });
+                    }
+                    if low < 0.0 {
+                        let (y, height, is_zero_stub) = compute_segment(low);
+                        bars.push(BarRect {
+                            index,
+                            value: low,
+                            x: x0,
+                            y,
+                            width,
+                            height,
+                            is_positive: false,
+                            is_zero_stub,
+                        });
+                    }
+                    if low == 0.0 && high == 0.0 {
+                        let (y, height, is_zero_stub) = compute_segment(0.0);
+                        bars.push(BarRect {
+                            index,
+                            value: 0.0,
+                            x: x0,
+                            y,
+                            width,
+                            height,
+                            is_positive: true,
+                            is_zero_stub,
+                        });
+                    }
+                }
+            }
         }
 
         BarSeriesLayout {
@@ -263,7 +702,10 @@ impl BarSeries {
             zero_y,
             slot_width,
             bar_width: raw_bar_width,
-            total_slots: n,
+            total_slots,
+            is_bucketed,
+            is_minmax_columns,
+            buckets,
             bars,
         }
     }
@@ -281,15 +723,9 @@ impl BarSeries {
     }
 
     /// Hit-test a point in device pixels against the padded plot area of `layout`.
-    /// Returns `None` outside the plot rect or over `NaN` / non-finite slots.
+    /// Returns the bucket/slot index, or `None` outside the plot rect or over missing buckets.
     pub fn hit_test_in_layout(&self, layout: &BarSeriesLayout, px: f32, py: f32) -> Option<usize> {
-        let slot = layout.hit_test_slot(px, py)?;
-        let v = *self.values.get(slot)?;
-        if v.is_finite() {
-            Some(slot)
-        } else {
-            None
-        }
+        layout.hit_test_bucket(px, py).map(|b| b.slot)
     }
 }
 
@@ -303,6 +739,7 @@ pub struct BarStyle {
     pub show_zero_line: bool,
     pub show_tooltip: bool,
     pub padding: Padding,
+    pub overflow: Overflow,
 }
 
 impl Default for BarStyle {
@@ -315,6 +752,7 @@ impl Default for BarStyle {
             show_zero_line: true,
             show_tooltip: true,
             padding: Padding::minimal_default(),
+            overflow: Overflow::MinMax,
         }
     }
 }
@@ -362,6 +800,9 @@ pub struct BarSeriesLayout {
     pub slot_width: f32,
     pub bar_width: f32,
     pub total_slots: usize,
+    pub is_bucketed: bool,
+    pub is_minmax_columns: bool,
+    pub buckets: BarBuckets,
     pub bars: Vec<BarRect>,
 }
 
@@ -373,6 +814,17 @@ impl BarSeriesLayout {
         }
         let raw = ((px - self.plot_rect.x) / self.slot_width).floor() as isize;
         Some(raw.clamp(0, self.total_slots as isize - 1) as usize)
+    }
+
+    /// Map a device-pixel coordinate inside `plot_rect` to its non-missing [`BarBucket`].
+    pub fn hit_test_bucket(&self, px: f32, py: f32) -> Option<&BarBucket> {
+        let slot = self.hit_test_slot(px, py)?;
+        let bucket = self.buckets.get(slot)?;
+        if bucket.is_missing() {
+            None
+        } else {
+            Some(bucket)
+        }
     }
 }
 
@@ -572,14 +1024,227 @@ mod tests {
         };
         let layout = series.compute_layout(460.0, 220.0, &style);
 
-        assert_eq!(layout.bars.len(), 500);
+        // plot_rect is 444x204 physical px -> 444 minmax columns covering all 500 values
+        assert!(layout.is_bucketed);
+        assert!(layout.is_minmax_columns);
+        assert_eq!(layout.total_slots, 444);
+        assert_eq!(layout.buckets.buckets.first().unwrap().start_index, 0);
+        assert_eq!(layout.buckets.buckets.last().unwrap().end_index, 500);
+        assert!(!layout.bars.is_empty());
         for b in &layout.bars {
-            assert!(b.width >= 1.0, "bar {} vanished horizontally", b.index);
+            assert_eq!(b.width, 1.0, "minmax column {} should be 1px wide", b.index);
             assert!(b.height >= 1.0, "bar {} vanished vertically", b.index);
             assert!(b.x >= layout.plot_rect.x && b.x + b.width <= layout.plot_rect.right());
             assert!(b.y >= layout.plot_rect.y && b.y + b.height <= layout.plot_rect.bottom());
             assert!(is_snapped(b.x) && is_snapped(b.y) && is_snapped(b.width) && is_snapped(b.height));
         }
+    }
+
+    #[test]
+    fn overflow_empty_and_single_value() {
+        let empty = BarSeries::empty();
+        for overflow in [
+            Overflow::MinMax,
+            Overflow::aggregate(AggregateFn::Sum),
+            Overflow::aggregate(AggregateFn::Mean),
+            Overflow::aggregate(AggregateFn::Last),
+        ] {
+            let b = empty.compute_buckets(444.0, overflow);
+            assert!(!b.is_bucketed);
+            assert!(b.is_empty());
+            assert_eq!(b.range, BarRange { min: 0.0, max: 1.0 });
+        }
+
+        let one = BarSeries::new(vec![-42.0], None).unwrap();
+        for overflow in [
+            Overflow::MinMax,
+            Overflow::aggregate(AggregateFn::Sum),
+            Overflow::aggregate(AggregateFn::Mean),
+            Overflow::aggregate(AggregateFn::Last),
+        ] {
+            let b = one.compute_buckets(444.0, overflow);
+            assert!(!b.is_bucketed);
+            assert_eq!(b.total_slots(), 1);
+            assert_eq!(b.buckets[0].value, BarBucketValue::Single(-42.0));
+            assert_eq!(b.range, BarRange { min: -42.0, max: 0.0 });
+        }
+    }
+
+    #[test]
+    fn overflow_exact_fit_and_one_more_than_fits() {
+        // MinMax: plot width 100 -> 100 fits, 101 overflows into 100 columns
+        let exact_mm = BarSeries::new((1..=100).map(|i| i as f64).collect(), None).unwrap();
+        let l_exact_mm = exact_mm.compute_layout(100.0, 80.0, &unpadded_style());
+        assert!(!l_exact_mm.is_bucketed);
+        assert!(!l_exact_mm.is_minmax_columns);
+        assert_eq!(l_exact_mm.total_slots, 100);
+        assert_eq!(l_exact_mm.bars.len(), 100);
+
+        let over_mm = BarSeries::new((1..=101).map(|i| i as f64).collect(), None).unwrap();
+        let l_over_mm = over_mm.compute_layout(100.0, 80.0, &unpadded_style());
+        assert!(l_over_mm.is_bucketed);
+        assert!(l_over_mm.is_minmax_columns);
+        assert_eq!(l_over_mm.total_slots, 100);
+        assert_eq!(l_over_mm.buckets.buckets.first().unwrap().start_index, 0);
+        assert_eq!(l_over_mm.buckets.buckets.last().unwrap().end_index, 101);
+        // Verify contiguous non-overlapping partition across all 101 values
+        for pair in l_over_mm.buckets.buckets.windows(2) {
+            assert_eq!(pair[0].end_index, pair[1].start_index);
+        }
+
+        // Aggregate: plot width 400, min_slot_px 4 -> 100 fits, 101 overflows into 51 buckets (50x2 + 1x1)
+        let agg_style = BarStyle {
+            padding: Padding::zero(),
+            overflow: Overflow::aggregate(AggregateFn::Sum),
+            ..Default::default()
+        };
+        let exact_agg = BarSeries::new((1..=100).map(|i| i as f64).collect(), None).unwrap();
+        let l_exact_agg = exact_agg.compute_layout(400.0, 80.0, &agg_style);
+        assert!(!l_exact_agg.is_bucketed);
+        assert_eq!(l_exact_agg.total_slots, 100);
+        assert_eq!(l_exact_agg.slot_width, 4.0);
+
+        let over_agg = BarSeries::new((1..=101).map(|i| i as f64).collect(), None).unwrap();
+        let l_over_agg = over_agg.compute_layout(400.0, 80.0, &agg_style);
+        assert!(l_over_agg.is_bucketed);
+        assert!(!l_over_agg.is_minmax_columns);
+        assert_eq!(l_over_agg.total_slots, 51);
+        assert!(l_over_agg.slot_width >= 4.0);
+        // First 50 buckets have size 2, uneven last bucket has size 1
+        assert!(l_over_agg.buckets.buckets[..50].iter().all(|b| b.len() == 2));
+        let last = l_over_agg.buckets.buckets.last().unwrap();
+        assert_eq!((last.start_index, last.end_index, last.len()), (100, 101, 1));
+        assert_eq!(last.value, BarBucketValue::Single(101.0));
+        // Value range comes from bucketed sums: max bucket sum is 99 + 100 = 199 (not 101!)
+        assert_eq!(l_over_agg.range, BarRange { min: 0.0, max: 199.0 });
+    }
+
+    #[test]
+    fn overflow_minmax_dual_segment_and_all_negative_and_all_nan() {
+        // Dual segment column: positive and negative in same column emit 2 BarRects sharing slot
+        let mixed = BarSeries::new(vec![-50.0, 80.0, -30.0, -10.0], None).unwrap();
+        let l_mixed = mixed.compute_layout(2.0, 100.0, &unpadded_style());
+        assert!(l_mixed.is_bucketed);
+        assert!(l_mixed.is_minmax_columns);
+        assert_eq!(l_mixed.total_slots, 2);
+        assert_eq!(
+            l_mixed.buckets.buckets[0].value,
+            BarBucketValue::MinMax {
+                low: -50.0,
+                high: 80.0
+            }
+        );
+        assert_eq!(
+            l_mixed.buckets.buckets[1].value,
+            BarBucketValue::MinMax {
+                low: -30.0,
+                high: -10.0
+            }
+        );
+        // Col 0 emits both positive (80) and negative (-50); col 1 emits only negative (-30)
+        assert_eq!(l_mixed.bars.len(), 3);
+        assert_eq!(l_mixed.bars[0].index, 0);
+        assert!(l_mixed.bars[0].is_positive);
+        assert_eq!(l_mixed.bars[1].index, 0);
+        assert!(!l_mixed.bars[1].is_positive);
+        assert_eq!(l_mixed.bars[2].index, 1);
+        assert!(!l_mixed.bars[2].is_positive);
+        // GPU instances emit the same 3 segments
+        assert_eq!(l_mixed.buckets.gpu_instances().len(), 3);
+
+        // All negative anchors zero at top
+        let all_neg = BarSeries::new(vec![-10.0, -40.0, -20.0, -5.0], None).unwrap();
+        let l_neg = all_neg.compute_layout(2.0, 100.0, &unpadded_style());
+        assert_eq!(l_neg.range, BarRange { min: -40.0, max: 0.0 });
+        assert_eq!(l_neg.zero_y, 0.0);
+        assert!(l_neg.bars.iter().all(|b| !b.is_positive && b.y == 0.0));
+
+        // All NaN -> missing buckets (not zero), range [0, 1], hit-test returns None
+        let all_nan = BarSeries::new(vec![f64::NAN; 10], None).unwrap();
+        for overflow in [
+            Overflow::MinMax,
+            Overflow::aggregate(AggregateFn::Sum),
+            Overflow::aggregate(AggregateFn::Mean),
+            Overflow::aggregate(AggregateFn::Last),
+        ] {
+            let l_nan = all_nan.compute_layout(4.0, 100.0, &BarStyle {
+                padding: Padding::zero(),
+                overflow,
+                ..Default::default()
+            });
+            assert!(l_nan.bars.is_empty());
+            assert_eq!(l_nan.range, BarRange { min: 0.0, max: 1.0 });
+            assert!(l_nan.buckets.buckets.iter().all(|b| b.is_missing()));
+            assert_eq!(all_nan.hit_test_in_layout(&l_nan, 2.0, 50.0), None);
+        }
+    }
+
+    #[test]
+    fn overflow_aggregate_fns_ignore_nan_and_handle_all_nan_bucket() {
+        // 6 values in width 8, min_slot_px 4 -> max_slots = 2, bucket_size = 3, 2 buckets:
+        // bucket 0: [10.0, NaN, 20.0] -> sum=30, mean=15, last=20
+        // bucket 1: [NaN, NaN, NaN]   -> Missing
+        let values = vec![10.0, f64::NAN, 20.0, f64::NAN, f64::NAN, f64::NAN];
+        let series = BarSeries::new(values, None).unwrap();
+
+        let sum_b = series.compute_buckets(8.0, Overflow::aggregate(AggregateFn::Sum));
+        assert_eq!(sum_b.buckets[0].value, BarBucketValue::Single(30.0));
+        assert_eq!(sum_b.buckets[1].value, BarBucketValue::Missing);
+        assert_eq!(sum_b.range, BarRange { min: 0.0, max: 30.0 });
+
+        let mean_b = series.compute_buckets(8.0, Overflow::aggregate(AggregateFn::Mean));
+        assert_eq!(mean_b.buckets[0].value, BarBucketValue::Single(15.0));
+        assert_eq!(mean_b.buckets[1].value, BarBucketValue::Missing);
+        assert_eq!(mean_b.range, BarRange { min: 0.0, max: 15.0 });
+
+        let last_b = series.compute_buckets(8.0, Overflow::aggregate(AggregateFn::Last));
+        assert_eq!(last_b.buckets[0].value, BarBucketValue::Single(20.0));
+        assert_eq!(last_b.buckets[1].value, BarBucketValue::Missing);
+        assert_eq!(last_b.range, BarRange { min: 0.0, max: 20.0 });
+
+        // Hit-test bucket 0 -> Some(0), bucket 1 (all NaN) -> None
+        let layout = BarSeries::compute_layout_from_buckets(
+            8.0,
+            40.0,
+            1.0,
+            &BarStyle {
+                padding: Padding::zero(),
+                overflow: Overflow::aggregate(AggregateFn::Sum),
+                ..Default::default()
+            },
+            sum_b,
+        );
+        assert_eq!(series.hit_test_in_layout(&layout, 2.0, 20.0), Some(0));
+        assert_eq!(series.hit_test_in_layout(&layout, 6.0, 20.0), None);
+    }
+
+    #[test]
+    fn overflow_uses_physical_pixels_at_dpr_1_5_and_2() {
+        let values: Vec<f64> = (0..500).map(|i| if i % 2 == 0 { 100.0 } else { -50.0 }).collect();
+        let series = BarSeries::new(values, None).unwrap();
+        let padding = Padding::all(8.0); // logical
+
+        // Logical card 460x220:
+        // DPR 1.0 -> phys_w 460, pad 16, plot_w = 444
+        let l1 = series.compute_layout_at_dpr(460.0, 220.0, 1.0, &BarStyle { padding, overflow: Overflow::MinMax, ..Default::default() });
+        assert_eq!(l1.plot_rect.width, 444.0);
+        assert!(l1.is_bucketed && l1.total_slots == 444);
+
+        // DPR 1.5 -> phys_w 690, pad 24, plot_w = 666 -> 500 fits in MinMax (no bucketing!)
+        let l15_mm = series.compute_layout_at_dpr(690.0, 330.0, 1.5, &BarStyle { padding, overflow: Overflow::MinMax, ..Default::default() });
+        assert_eq!(l15_mm.plot_rect.width, 666.0);
+        assert!(!l15_mm.is_bucketed && l15_mm.total_slots == 500);
+
+        // DPR 1.5, Aggregate min_slot_px=4 -> max_slots = floor(666/4) = 166, bucket_size = ceil(500/166) = 4, 125 buckets
+        let l15_agg = series.compute_layout_at_dpr(690.0, 330.0, 1.5, &BarStyle { padding, overflow: Overflow::aggregate(AggregateFn::Mean), ..Default::default() });
+        assert!(l15_agg.is_bucketed && l15_agg.total_slots == 125);
+        assert!(l15_agg.slot_width >= 4.0);
+
+        // DPR 2.0 -> phys_w 920, pad 32, plot_w = 888 -> Aggregate max_slots = 222, bucket_size = ceil(500/222) = 3, 167 buckets
+        let l2_agg = series.compute_layout_at_dpr(920.0, 440.0, 2.0, &BarStyle { padding, overflow: Overflow::aggregate(AggregateFn::Sum), ..Default::default() });
+        assert_eq!(l2_agg.plot_rect.width, 888.0);
+        assert!(l2_agg.is_bucketed && l2_agg.total_slots == 167);
+        assert!(l2_agg.slot_width >= 4.0);
     }
 
     #[test]

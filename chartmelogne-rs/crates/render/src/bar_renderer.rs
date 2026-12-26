@@ -1,6 +1,8 @@
 //! Instanced wgpu 30 renderer for standalone signed bar series.
 
-use chartmelogne_core::bar_series::{BarGpuInstance, BarRange, BarSeries, BarStyle};
+use chartmelogne_core::bar_series::{
+    bucket_bar_values, BarBuckets, BarGpuInstance, BarRange, BarSeries, BarStyle,
+};
 use wgpu::util::DeviceExt;
 
 pub const BAR_SHADER_SRC: &str = include_str!("bar.wgsl");
@@ -27,6 +29,10 @@ struct BarUniforms {
     y_max: f32,
     show_zero_line: f32,
     hovered_index: f32,
+    is_minmax_columns: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
     positive_color: [f32; 4],
     negative_color: [f32; 4],
     zero_stub_color: [f32; 4],
@@ -50,6 +56,8 @@ pub struct BarRenderer {
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     instance_count: usize,
+    slot_count: usize,
+    is_minmax_columns: bool,
     range: BarRange,
     style: BarStyle,
     background: wgpu::Color,
@@ -216,6 +224,8 @@ impl BarRenderer {
             instance_buffer,
             instance_capacity,
             instance_count: 0,
+            slot_count: 0,
+            is_minmax_columns: false,
             range: BarRange { min: 0.0, max: 1.0 },
             style: BarStyle::default(),
             background: wgpu::Color {
@@ -234,10 +244,15 @@ impl BarRenderer {
         }
     }
 
-    /// Upload bar instances and range from a [`BarSeries`].
-    pub fn set_data(&mut self, series: &BarSeries) {
-        let instances = series.gpu_instances();
-        self.range = series.value_range();
+    /// Upload precomputed [`BarBuckets`] directly without re-bucketing.
+    ///
+    /// Controllers that already compute and cache buckets for hit-testing/tooltips
+    /// should call this so bucketing happens in a single place.
+    pub fn set_buckets(&mut self, buckets: &BarBuckets) {
+        let instances = buckets.gpu_instances();
+        self.range = buckets.range;
+        self.slot_count = buckets.total_slots();
+        self.is_minmax_columns = buckets.is_minmax_columns;
 
         if instances.len() > self.instance_capacity {
             let mut new_cap = self.instance_capacity.max(64);
@@ -258,6 +273,15 @@ impl BarRenderer {
                 .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
         }
         self.instance_count = instances.len();
+    }
+
+    /// Convenience method for standalone callers: bucket `series` for the current physical plot
+    /// width and upload instances via [`Self::set_buckets`].
+    pub fn set_data(&mut self, series: &BarSeries) {
+        let pad = self.style.padding.to_physical(self.dpr);
+        let plot_rect = pad.inset_rect(self.plot_width as f32, self.plot_height as f32);
+        let buckets = bucket_bar_values(&series.values, plot_rect.width, self.style.overflow);
+        self.set_buckets(&buckets);
     }
 
     /// Update visual styling (colors, gap ratio, padding, tooltip, zero baseline).
@@ -308,7 +332,7 @@ impl BarRenderer {
             viewport_px: [self.plot_width as f32, self.plot_height as f32],
             plot_origin: [plot_rect.x, plot_rect.y],
             plot_size: [plot_rect.width, plot_rect.height],
-            count: self.instance_count as f32,
+            count: self.slot_count as f32,
             gap_ratio: self.style.gap_ratio,
             y_min: self.range.min as f32,
             y_max: self.range.max as f32,
@@ -317,6 +341,10 @@ impl BarRenderer {
                 (true, Some(i)) => i as f32,
                 _ => -1.0,
             },
+            is_minmax_columns: if self.is_minmax_columns { 1.0 } else { 0.0 },
+            _pad0: 0.0,
+            _pad1: 0.0,
+            _pad2: 0.0,
             positive_color: self.style.positive,
             negative_color: self.style.negative,
             zero_stub_color: self.style.zero_stub_color,

@@ -1,7 +1,9 @@
 //! Minimal Slint controller for standalone signed bar series (`BarChartWidget`).
 
 use crate::{rgba_to_slint_color, to_fixed, BarChartWindow, ComponentHandle};
-use chartmelogne_core::bar_series::{BarSeries, BarSeriesError, BarSeriesLayout, BarStyle};
+use chartmelogne_core::bar_series::{
+    BarBucket, BarBucketValue, BarSeries, BarSeriesError, BarSeriesLayout, BarStyle,
+};
 use chartmelogne_render::BarRenderer;
 use slint::wgpu_30::wgpu;
 use std::cell::RefCell;
@@ -18,11 +20,13 @@ pub struct BarTooltipUiState {
     pub color: [f32; 4],
 }
 
+const NEUTRAL_TOOLTIP_COLOR: [f32; 4] = [0.820, 0.831, 0.863, 1.0]; // #d1d4dc
+
 struct BarChartState {
     series: BarSeries,
     style: BarStyle,
     background: [f32; 4],
-    data_dirty: bool,
+    layout_dirty: bool,
     style_dirty: bool,
     hover_dirty: bool,
     render_dirty: bool,
@@ -48,6 +52,59 @@ fn format_bar_value(v: f64) -> String {
     }
 }
 
+fn color_for_value(v: f64, style: &BarStyle) -> [f32; 4] {
+    if v > 0.0 {
+        style.positive
+    } else if v < 0.0 {
+        style.negative
+    } else {
+        style.zero_stub_color
+    }
+}
+
+/// Format tooltip `(label, value, color)` for a hovered [`BarBucket`].
+///
+/// - Single-bar buckets use the bar's label (or `""` if none) and formatted value.
+/// - Multi-bar buckets show `"{first} – {last}"` when labeled, or `"#{start+1}–{end}"` when unlabeled.
+/// - `MinMax` buckets show `"{low} / {high}"` (or one value when `low == high`).
+pub fn format_bucket_tooltip(
+    series: &BarSeries,
+    bucket: &BarBucket,
+    style: &BarStyle,
+) -> Option<(String, String, [f32; 4])> {
+    let label = if bucket.len() <= 1 {
+        series.label(bucket.start_index).unwrap_or("").to_string()
+    } else {
+        let last_idx = bucket.end_index - 1;
+        match (series.label(bucket.start_index), series.label(last_idx)) {
+            (Some(first), Some(last)) => format!("{first} – {last}"),
+            _ => format!("#{}–{}", bucket.start_index + 1, bucket.end_index),
+        }
+    };
+
+    match bucket.value {
+        BarBucketValue::Missing => None,
+        BarBucketValue::Single(v) => Some((label, format_bar_value(v), color_for_value(v, style))),
+        BarBucketValue::MinMax { low, high } => {
+            if (high - low).abs() == 0.0 {
+                Some((label, format_bar_value(low), color_for_value(low, style)))
+            } else {
+                let value = format!("{} / {}", format_bar_value(low), format_bar_value(high));
+                let color = if low < 0.0 && high > 0.0 {
+                    NEUTRAL_TOOLTIP_COLOR
+                } else if high > 0.0 {
+                    style.positive
+                } else if low < 0.0 {
+                    style.negative
+                } else {
+                    style.zero_stub_color
+                };
+                Some((label, value, color))
+            }
+        }
+    }
+}
+
 impl BarChartController {
     /// Replace the bar series values and optional labels.
     /// Rejects mismatched label lengths without mutating current state.
@@ -57,7 +114,7 @@ impl BarChartController {
             let mut st = self.state.borrow_mut();
             st.series = series;
             st.hovered_index = None;
-            st.data_dirty = true;
+            st.layout_dirty = true;
             st.hover_dirty = true;
             st.render_dirty = true;
         }
@@ -65,11 +122,19 @@ impl BarChartController {
         Ok(())
     }
 
-    /// Update visual styling (colors, gap ratio, padding, tooltip, zero baseline).
+    /// Update visual styling (colors, gap ratio, padding, tooltip, zero baseline, overflow).
     pub fn set_style(&self, style: BarStyle) {
         {
             let mut st = self.state.borrow_mut();
+            let affects_layout = style.padding != st.style.padding
+                || style.gap_ratio != st.style.gap_ratio
+                || style.overflow != st.style.overflow;
             st.style = style;
+            if affects_layout {
+                st.hovered_index = None;
+                st.layout_dirty = true;
+                st.hover_dirty = true;
+            }
             if !style.show_tooltip {
                 st.hovered_index = None;
                 st.hover_dirty = true;
@@ -111,7 +176,7 @@ impl BarChartController {
             series: initial_series,
             style: initial_style,
             background,
-            data_dirty: true,
+            layout_dirty: true,
             style_dirty: true,
             hover_dirty: true,
             render_dirty: true,
@@ -142,33 +207,27 @@ impl BarChartController {
                     return;
                 }
                 let dpr = st.last_dpr.max(0.5);
-                let (hit, widget_w, widget_h) = {
+                let (hit_slot, tooltip_data, widget_w, widget_h) = {
                     let Some(ref layout) = st.last_layout else {
                         return;
                     };
+                    let bucket = layout.hit_test_bucket(x_log * dpr, y_log * dpr);
+                    let tt = bucket.and_then(|b| format_bucket_tooltip(&st.series, b, &st.style));
                     (
-                        st.series.hit_test_in_layout(layout, x_log * dpr, y_log * dpr),
+                        bucket.map(|b| b.slot),
+                        tt,
                         layout.width_px / dpr,
                         layout.height_px / dpr,
                     )
                 };
 
-                let changed = hit != st.hovered_index;
-                st.hovered_index = hit;
+                let changed = hit_slot != st.hovered_index;
+                st.hovered_index = hit_slot;
 
-                if let Some(idx) = hit {
-                    let val = st.series.values[idx];
-                    let label = st.series.label(idx).unwrap_or("").to_string();
-                    let color = if val > 0.0 {
-                        st.style.positive
-                    } else if val < 0.0 {
-                        st.style.negative
-                    } else {
-                        st.style.zero_stub_color
-                    };
-
+                if let Some((label, value, color)) = tooltip_data {
                     // Keep tooltip inside widget bounds (logical pixels)
-                    let est_w = 96.0_f32 + (label.len() as f32 * 6.5);
+                    let text_chars = label.chars().count() + value.chars().count();
+                    let est_w = (28.0_f32 + (text_chars as f32 * 6.5)).max(84.0);
                     let est_h = 26.0_f32;
                     let tx = if x_log + 12.0 + est_w <= widget_w - 4.0 {
                         x_log + 12.0
@@ -186,7 +245,7 @@ impl BarChartController {
                             x: tx,
                             y: ty,
                             label,
-                            value: format_bar_value(val),
+                            value,
                             color,
                         },
                     );
@@ -236,7 +295,6 @@ impl BarChartController {
                     let mut renderer =
                         BarRenderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
                     let mut st = st_rc.borrow_mut();
-                    renderer.set_data(&st.series);
                     renderer.set_style(st.style);
                     renderer.set_background(wgpu::Color {
                         r: st.background[0] as f64,
@@ -244,7 +302,7 @@ impl BarChartController {
                         b: st.background[2] as f64,
                         a: st.background[3] as f64,
                     });
-                    st.data_dirty = false;
+                    st.layout_dirty = true;
                     st.style_dirty = false;
                     st.hover_dirty = false;
                     st.render_dirty = true;
@@ -267,12 +325,6 @@ impl BarChartController {
                     st.last_dpr = dpr;
                     renderer.set_dpr(dpr);
 
-                    if st.data_dirty {
-                        renderer.set_data(&st.series);
-                        st.data_dirty = false;
-                        st.render_dirty = true;
-                        set_tooltip_render(&ui, BarTooltipUiState::default());
-                    }
                     if st.style_dirty {
                         renderer.set_style(st.style);
                         set_show_tooltip_render(&ui, st.style.show_tooltip);
@@ -280,11 +332,6 @@ impl BarChartController {
                             set_tooltip_render(&ui, BarTooltipUiState::default());
                         }
                         st.style_dirty = false;
-                        st.render_dirty = true;
-                    }
-                    if st.hover_dirty {
-                        renderer.set_hovered_index(st.hovered_index);
-                        st.hover_dirty = false;
                         st.render_dirty = true;
                     }
 
@@ -297,13 +344,28 @@ impl BarChartController {
                         st.render_dirty = true;
                     }
 
-                    if st.render_dirty || resized || dpr_changed {
-                        st.last_layout = Some(st.series.compute_layout_at_dpr(
+                    // Recompute buckets + layout ONLY when data, width, DPR, or layout options change (never on hover).
+                    if st.layout_dirty || resized || dpr_changed {
+                        let layout = st.series.compute_layout_at_dpr(
                             phys_w as f32,
                             phys_h as f32,
                             dpr,
                             &st.style,
-                        ));
+                        );
+                        renderer.set_buckets(&layout.buckets);
+                        st.last_layout = Some(layout);
+                        st.layout_dirty = false;
+                        st.render_dirty = true;
+                        set_tooltip_render(&ui, BarTooltipUiState::default());
+                    }
+
+                    if st.hover_dirty {
+                        renderer.set_hovered_index(st.hovered_index);
+                        st.hover_dirty = false;
+                        st.render_dirty = true;
+                    }
+
+                    if st.render_dirty {
                         let mut encoder =
                             device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                                 label: Some("Signed Bar Frame Encoder"),
@@ -374,4 +436,61 @@ pub fn run_bar_chart_app(
     let ui = BarChartWindow::new()?;
     let _controller = attach_bar_chart(&ui, series, style)?;
     ui.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bucket_tooltip_formats_labeled_and_unlabeled_buckets() {
+        let style = BarStyle::default();
+        let unlabeled = BarSeries::new(vec![1.0; 100], None).unwrap();
+        let b_unlabeled = BarBucket {
+            slot: 16,
+            start_index: 80,
+            end_index: 85,
+            value: BarBucketValue::Single(123.4),
+        };
+        let (lbl, val, col) = format_bucket_tooltip(&unlabeled, &b_unlabeled, &style).unwrap();
+        assert_eq!(lbl, "#81–85");
+        assert_eq!(val, "+123.40");
+        assert_eq!(col, style.positive);
+
+        let labels: Vec<String> = (1..=100).map(|i| format!("Day {i}")).collect();
+        let labeled = BarSeries::new(vec![1.0; 100], Some(labels)).unwrap();
+        let b_minmax = BarBucket {
+            slot: 16,
+            start_index: 80,
+            end_index: 85,
+            value: BarBucketValue::MinMax {
+                low: -40.5,
+                high: 90.0,
+            },
+        };
+        let (lbl, val, col) = format_bucket_tooltip(&labeled, &b_minmax, &style).unwrap();
+        assert_eq!(lbl, "Day 81 – Day 85");
+        assert_eq!(val, "-40.50 / +90.00");
+        assert_eq!(col, NEUTRAL_TOOLTIP_COLOR);
+
+        let b_missing = BarBucket {
+            slot: 0,
+            start_index: 0,
+            end_index: 5,
+            value: BarBucketValue::Missing,
+        };
+        assert!(format_bucket_tooltip(&labeled, &b_missing, &style).is_none());
+
+        // Single unbucketed bar keeps existing label behavior (empty string when unlabeled)
+        let b_single = BarBucket {
+            slot: 0,
+            start_index: 0,
+            end_index: 1,
+            value: BarBucketValue::Single(-12.0),
+        };
+        let (lbl, val, col) = format_bucket_tooltip(&unlabeled, &b_single, &style).unwrap();
+        assert_eq!(lbl, "");
+        assert_eq!(val, "-12.00");
+        assert_eq!(col, style.negative);
+    }
 }

@@ -10,7 +10,9 @@ pub mod types;
 pub mod viewport;
 
 pub use bar_series::{
+    bucket_bar_values, compute_bucket_range, AggregateFn, BarBucket, BarBucketValue, BarBuckets,
     BarGpuInstance, BarRange, BarRect, BarSeries, BarSeriesError, BarSeriesLayout, BarStyle,
+    Overflow, DEFAULT_MIN_SLOT_PX, ZERO_STUB_HEIGHT_PX,
 };
 pub use candle_store::CandleStore;
 pub use format::{format_volume, to_fixed};

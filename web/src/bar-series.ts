@@ -16,6 +16,32 @@ import {
 export type RgbaColor = [number, number, number, number];
 
 export const ZERO_STUB_HEIGHT_PX = 2;
+export const DEFAULT_MIN_SLOT_PX = 4;
+
+export type AggregateFn = 'sum' | 'mean' | 'last';
+
+export type BarOverflow =
+  | { mode: 'minmax' }
+  | { mode: 'aggregate'; func: AggregateFn; minSlotPx?: number };
+
+export type BarBucketValue =
+  | { kind: 'missing' }
+  | { kind: 'single'; value: number }
+  | { kind: 'minmax'; low: number; high: number };
+
+export interface BarBucket {
+  slot: number;
+  startIndex: number;
+  endIndex: number;
+  value: BarBucketValue;
+}
+
+export interface BarBuckets {
+  isBucketed: boolean;
+  isMinmaxColumns: boolean;
+  buckets: BarBucket[];
+  range: BarRange;
+}
 
 export interface BarSeriesData {
   values: ArrayLike<number>;
@@ -38,6 +64,8 @@ export interface BarStyle {
   showTooltip: boolean;
   /** Logical-pixel inset padding around the bars. Defaults to `8px` all sides. */
   padding: Padding;
+  /** Strategy for handling more values than fit in the physical plot width. */
+  overflow: BarOverflow;
 }
 
 export const DEFAULT_BAR_STYLE: BarStyle = {
@@ -48,6 +76,7 @@ export const DEFAULT_BAR_STYLE: BarStyle = {
   showZeroLine: true,
   showTooltip: true,
   padding: { ...MINIMAL_DEFAULT_PADDING },
+  overflow: { mode: 'minmax' },
 };
 
 export interface BarRange {
@@ -75,13 +104,29 @@ export interface BarSeriesLayout {
   slotWidth: number;
   barWidth: number;
   totalSlots: number;
+  isBucketed: boolean;
+  isMinmaxColumns: boolean;
+  buckets: BarBuckets;
   bars: BarRect[];
 }
 
 export interface BarHoverInfo {
+  /** Slot index in the bucketed series (equals raw index when unbucketed). */
   index: number;
-  value: number;
+  startIndex: number;
+  endIndex: number;
+  isBucketed: boolean;
+  mode: 'none' | 'minmax' | 'aggregate';
+  /** Single or aggregated value (present when `mode !== 'minmax'` or `low === high`). */
+  value?: number;
+  /** Lowest finite value (present in `minmax` mode). */
+  low?: number;
+  /** Highest finite value (present in `minmax` mode). */
+  high?: number;
+  /** Formatted label (single label, `first – last`, or `#start–end` when unlabeled). */
   label?: string;
+  firstLabel?: string;
+  lastLabel?: string;
   xCss: number;
   yCss: number;
 }
@@ -120,21 +165,190 @@ export function computeBarRange(values: ArrayLike<number>): BarRange {
   return { min, max };
 }
 
-export function computeBarLayout(
+/**
+ * Compute the zero-anchored value range from bucketed values.
+ * Empty, all-zero, and all-missing buckets return `{ min: 0, max: 1 }`.
+ */
+export function computeBucketRange(buckets: readonly BarBucket[]): BarRange {
+  let min = 0;
+  let max = 0;
+
+  for (let i = 0; i < buckets.length; i++) {
+    const bv = buckets[i].value;
+    if (bv.kind === 'missing') continue;
+    if (bv.kind === 'single') {
+      if (!Number.isFinite(bv.value)) continue;
+      if (bv.value < min) min = bv.value;
+      if (bv.value > max) max = bv.value;
+    } else {
+      if (Number.isFinite(bv.low) && bv.low < min) min = bv.low;
+      if (Number.isFinite(bv.high) && bv.high > max) max = bv.high;
+    }
+  }
+
+  if (min === 0 && max === 0) {
+    max = 1;
+  }
+
+  return { min, max };
+}
+
+/**
+ * Pure bucketing function shared by layout, Canvas2D rendering, and hit-testing.
+ * `plotWidthPx` must be the inner plot width in **physical** pixels (after DPR-scaled padding).
+ * When values already fit without overflowing, no bucketing is performed and slots map 1:1.
+ */
+export function bucketBarValues(
   values: ArrayLike<number>,
+  plotWidthPx: number,
+  overflow: BarOverflow = { mode: 'minmax' }
+): BarBuckets {
+  const n = values.length;
+  if (n === 0) {
+    return {
+      isBucketed: false,
+      isMinmaxColumns: false,
+      buckets: [],
+      range: { min: 0, max: 1 },
+    };
+  }
+
+  const makeUnbucketed = (): BarBuckets => {
+    const buckets: BarBucket[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const v = values[i];
+      buckets[i] = {
+        slot: i,
+        startIndex: i,
+        endIndex: i + 1,
+        value: Number.isFinite(v) ? { kind: 'single', value: v } : { kind: 'missing' },
+      };
+    }
+    return {
+      isBucketed: false,
+      isMinmaxColumns: false,
+      buckets,
+      range: computeBucketRange(buckets),
+    };
+  };
+
+  if (!Number.isFinite(plotWidthPx) || plotWidthPx <= 0) {
+    return makeUnbucketed();
+  }
+
+  if (overflow.mode === 'minmax') {
+    const maxCols = Math.max(1, Math.floor(plotWidthPx));
+    if (n <= maxCols) {
+      return makeUnbucketed();
+    }
+
+    const buckets: BarBucket[] = new Array(maxCols);
+    for (let col = 0; col < maxCols; col++) {
+      const start = Math.floor((col * n) / maxCols);
+      const end = Math.floor(((col + 1) * n) / maxCols);
+
+      let low = Number.POSITIVE_INFINITY;
+      let high = Number.NEGATIVE_INFINITY;
+      let hasFinite = false;
+
+      for (let i = start; i < end; i++) {
+        const v = values[i];
+        if (!Number.isFinite(v)) continue;
+        hasFinite = true;
+        if (v < low) low = v;
+        if (v > high) high = v;
+      }
+
+      buckets[col] = {
+        slot: col,
+        startIndex: start,
+        endIndex: end,
+        value: hasFinite ? { kind: 'minmax', low, high } : { kind: 'missing' },
+      };
+    }
+
+    return {
+      isBucketed: true,
+      isMinmaxColumns: true,
+      buckets,
+      range: computeBucketRange(buckets),
+    };
+  }
+
+  const rawMinSlot = overflow.minSlotPx;
+  const minSlot =
+    rawMinSlot !== undefined && Number.isFinite(rawMinSlot) && rawMinSlot > 0
+      ? rawMinSlot
+      : DEFAULT_MIN_SLOT_PX;
+  const maxSlots = Math.max(1, Math.floor(plotWidthPx / minSlot));
+  if (n <= maxSlots) {
+    return makeUnbucketed();
+  }
+
+  const bucketSize = Math.ceil(n / maxSlots);
+  const bucketCount = Math.ceil(n / bucketSize);
+  const buckets: BarBucket[] = new Array(bucketCount);
+
+  for (let b = 0; b < bucketCount; b++) {
+    const start = b * bucketSize;
+    const end = Math.min(n, start + bucketSize);
+
+    let sum = 0;
+    let count = 0;
+    let last = 0;
+
+    for (let i = start; i < end; i++) {
+      const v = values[i];
+      if (!Number.isFinite(v)) continue;
+      sum += v;
+      count += 1;
+      last = v;
+    }
+
+    let value: BarBucketValue;
+    if (count === 0) {
+      value = { kind: 'missing' };
+    } else if (overflow.func === 'sum') {
+      value = { kind: 'single', value: sum };
+    } else if (overflow.func === 'mean') {
+      value = { kind: 'single', value: sum / count };
+    } else {
+      value = { kind: 'single', value: last };
+    }
+
+    buckets[b] = {
+      slot: b,
+      startIndex: start,
+      endIndex: end,
+      value,
+    };
+  }
+
+  return {
+    isBucketed: true,
+    isMinmaxColumns: false,
+    buckets,
+    range: computeBucketRange(buckets),
+  };
+}
+
+export function computeBarLayoutFromBuckets(
+  buckets: BarBuckets,
   widthPx: number,
   heightPx: number,
   style?: Partial<BarStyle>,
   dpr = 1
 ): BarSeriesLayout {
-  const range = computeBarRange(values);
+  const range = buckets.range;
   const span =
     range.max - range.min > 0 && Number.isFinite(range.max - range.min) ? range.max - range.min : 1;
   const pad = paddingToPhysical(style?.padding ?? DEFAULT_BAR_STYLE.padding, dpr);
   const plotRect = insetRect(pad, widthPx, heightPx);
-  const n = values.length;
+  const totalSlots = buckets.buckets.length;
+  const isBucketed = buckets.isBucketed;
+  const isMinmaxColumns = buckets.isMinmaxColumns;
 
-  if (n === 0 || isPlotRectEmpty(plotRect)) {
+  if (totalSlots === 0 || isPlotRectEmpty(plotRect)) {
     const rawZero = plotRect.y + (range.max / span) * plotRect.height;
     return {
       widthPx,
@@ -144,7 +358,10 @@ export function computeBarLayout(
       zeroY: Math.min(plotRect.y + plotRect.height, Math.max(plotRect.y, Math.round(rawZero))),
       slotWidth: 0,
       barWidth: 0,
-      totalSlots: n,
+      totalSlots,
+      isBucketed,
+      isMinmaxColumns,
+      buckets,
       bars: [],
     };
   }
@@ -152,8 +369,8 @@ export function computeBarLayout(
   const rawGap = style?.gapRatio ?? DEFAULT_BAR_STYLE.gapRatio;
   const gap = Number.isFinite(rawGap) ? Math.min(0.999, Math.max(0, rawGap)) : 0;
 
-  const slotWidth = plotRect.width / n;
-  const rawBarWidth = slotWidth * (1 - gap);
+  const slotWidth = isMinmaxColumns ? 1 : plotRect.width / totalSlots;
+  const rawBarWidth = isMinmaxColumns ? 1 : slotWidth * (1 - gap);
   const plotTop = plotRect.y;
   const plotBottom = plotRect.y + plotRect.height;
   const plotLeft = plotRect.x;
@@ -164,21 +381,9 @@ export function computeBarLayout(
     Math.max(plotTop, plotTop + Math.round((range.max / span) * plotRect.height))
   );
 
-  const bars: BarRect[] = [];
-  for (let i = 0; i < n; i++) {
-    const value = values[i];
-    if (!Number.isFinite(value)) continue;
-
-    const rawX0 = plotLeft + i * slotWidth + slotWidth * gap * 0.5;
-    const maxX0 = Math.max(plotLeft, plotRight - 1);
-    const x0 = Math.min(maxX0, Math.max(plotLeft, Math.round(rawX0)));
-    const x1 = Math.min(plotRight, Math.max(x0 + 1, Math.round(rawX0 + rawBarWidth)));
-    const width = Math.max(plotRect.width >= 1 ? 1 : 0, x1 - x0);
-
-    let y = zeroY;
-    let height = 0;
-    let isZeroStub = false;
-
+  const computeSegment = (
+    value: number
+  ): { y: number; height: number; isZeroStub: boolean } => {
     if (value > 0) {
       const rawTop = Math.min(
         plotBottom,
@@ -194,9 +399,9 @@ export function computeBarLayout(
           bottom = Math.min(plotBottom, plotTop + 1);
         }
       }
-      y = top;
-      height = bottom - top;
-    } else if (value < 0) {
+      return { y: top, height: bottom - top, isZeroStub: false };
+    }
+    if (value < 0) {
       const rawBottom = Math.min(
         plotBottom,
         Math.max(plotTop, plotTop + Math.round(((range.max - value) / span) * plotRect.height))
@@ -211,26 +416,88 @@ export function computeBarLayout(
           top = Math.max(plotTop, plotBottom - 1);
         }
       }
-      y = top;
-      height = bottom - top;
+      return { y: top, height: bottom - top, isZeroStub: false };
+    }
+    const stubH = Math.min(ZERO_STUB_HEIGHT_PX, plotRect.height);
+    const maxTop = Math.max(plotTop, plotBottom - stubH);
+    const y = Math.min(maxTop, Math.max(plotTop, zeroY - Math.floor(stubH * 0.5)));
+    return { y, height: stubH, isZeroStub: true };
+  };
+
+  const bars: BarRect[] = [];
+  for (let i = 0; i < totalSlots; i++) {
+    const bucket = buckets.buckets[i];
+    if (bucket.value.kind === 'missing') continue;
+
+    let x0: number;
+    let width: number;
+    if (isMinmaxColumns) {
+      const maxX0 = Math.max(plotLeft, plotRight - 1);
+      x0 = Math.min(maxX0, Math.max(plotLeft, plotLeft + bucket.slot));
+      const x1 = Math.min(plotRight, x0 + 1);
+      width = Math.max(plotRect.width >= 1 ? 1 : 0, x1 - x0);
     } else {
-      const stubH = Math.min(ZERO_STUB_HEIGHT_PX, plotRect.height);
-      const maxTop = Math.max(plotTop, plotBottom - stubH);
-      y = Math.min(maxTop, Math.max(plotTop, zeroY - Math.floor(stubH * 0.5)));
-      height = stubH;
-      isZeroStub = true;
+      const rawX0 = plotLeft + bucket.slot * slotWidth + slotWidth * gap * 0.5;
+      const maxX0 = Math.max(plotLeft, plotRight - 1);
+      x0 = Math.min(maxX0, Math.max(plotLeft, Math.round(rawX0)));
+      const x1 = Math.min(plotRight, Math.max(x0 + 1, Math.round(rawX0 + rawBarWidth)));
+      width = Math.max(plotRect.width >= 1 ? 1 : 0, x1 - x0);
     }
 
-    bars.push({
-      index: i,
-      value,
-      x: x0,
-      y,
-      width,
-      height,
-      isPositive: value >= 0,
-      isZeroStub,
-    });
+    if (bucket.value.kind === 'single') {
+      const seg = computeSegment(bucket.value.value);
+      bars.push({
+        index: bucket.slot,
+        value: bucket.value.value,
+        x: x0,
+        y: seg.y,
+        width,
+        height: seg.height,
+        isPositive: bucket.value.value >= 0,
+        isZeroStub: seg.isZeroStub,
+      });
+    } else {
+      const { low, high } = bucket.value;
+      if (high > 0) {
+        const seg = computeSegment(high);
+        bars.push({
+          index: bucket.slot,
+          value: high,
+          x: x0,
+          y: seg.y,
+          width,
+          height: seg.height,
+          isPositive: true,
+          isZeroStub: seg.isZeroStub,
+        });
+      }
+      if (low < 0) {
+        const seg = computeSegment(low);
+        bars.push({
+          index: bucket.slot,
+          value: low,
+          x: x0,
+          y: seg.y,
+          width,
+          height: seg.height,
+          isPositive: false,
+          isZeroStub: seg.isZeroStub,
+        });
+      }
+      if (low === 0 && high === 0) {
+        const seg = computeSegment(0);
+        bars.push({
+          index: bucket.slot,
+          value: 0,
+          x: x0,
+          y: seg.y,
+          width,
+          height: seg.height,
+          isPositive: true,
+          isZeroStub: seg.isZeroStub,
+        });
+      }
+    }
   }
 
   return {
@@ -241,21 +508,33 @@ export function computeBarLayout(
     zeroY,
     slotWidth,
     barWidth: rawBarWidth,
-    totalSlots: n,
+    totalSlots,
+    isBucketed,
+    isMinmaxColumns,
+    buckets,
     bars,
   };
 }
 
-/**
- * Hit-test a device-pixel coordinate against the padded plot area of `layout`.
- * Returns `null` outside the plot rect or over `NaN` / non-finite slots.
- */
-export function hitTestBar(
+export function computeBarLayout(
   values: ArrayLike<number>,
-  layout: BarSeriesLayout,
-  px: number,
-  py: number
-): number | null {
+  widthPx: number,
+  heightPx: number,
+  style?: Partial<BarStyle>,
+  dpr = 1
+): BarSeriesLayout {
+  const pad = paddingToPhysical(style?.padding ?? DEFAULT_BAR_STYLE.padding, dpr);
+  const plotRect = insetRect(pad, widthPx, heightPx);
+  const overflow = style?.overflow ?? DEFAULT_BAR_STYLE.overflow;
+  const buckets = bucketBarValues(values, plotRect.width, overflow);
+  return computeBarLayoutFromBuckets(buckets, widthPx, heightPx, style, dpr);
+}
+
+/**
+ * Hit-test a device-pixel coordinate against the padded plot area of `layout`,
+ * returning the non-missing [`BarBucket`] (or `null` outside the plot rect or on missing buckets).
+ */
+export function hitTestBucket(layout: BarSeriesLayout, px: number, py: number): BarBucket | null {
   if (layout.totalSlots === 0 || layout.slotWidth <= 0 || !plotRectContains(layout.plotRect, px, py)) {
     return null;
   }
@@ -263,8 +542,83 @@ export function hitTestBar(
     layout.totalSlots - 1,
     Math.max(0, Math.floor((px - layout.plotRect.x) / layout.slotWidth))
   );
-  const v = values[slot];
-  return Number.isFinite(v) ? slot : null;
+  const bucket = layout.buckets.buckets[slot];
+  if (!bucket || bucket.value.kind === 'missing') {
+    return null;
+  }
+  return bucket;
+}
+
+/**
+ * Hit-test a device-pixel coordinate against the padded plot area of `layout`.
+ * Returns the bucket/slot index, or `null` outside the plot rect or over missing buckets.
+ */
+export function hitTestBar(
+  _values: ArrayLike<number>,
+  layout: BarSeriesLayout,
+  px: number,
+  py: number
+): number | null {
+  return hitTestBucket(layout, px, py)?.slot ?? null;
+}
+
+function buildHoverInfo(
+  bucket: BarBucket,
+  layout: BarSeriesLayout,
+  labels: string[] | undefined,
+  xCss: number,
+  yCss: number
+): BarHoverInfo | null {
+  if (bucket.value.kind === 'missing') {
+    return null;
+  }
+  const isSingle = bucket.endIndex - bucket.startIndex <= 1;
+  const firstLabel = labels?.[bucket.startIndex];
+  const lastLabel = labels?.[bucket.endIndex - 1];
+  const label = isSingle
+    ? firstLabel
+    : firstLabel !== undefined && lastLabel !== undefined
+      ? `${firstLabel} – ${lastLabel}`
+      : `#${bucket.startIndex + 1}–${bucket.endIndex}`;
+
+  const mode: BarHoverInfo['mode'] = !layout.isBucketed
+    ? 'none'
+    : layout.isMinmaxColumns
+      ? 'minmax'
+      : 'aggregate';
+
+  if (bucket.value.kind === 'single') {
+    return {
+      index: bucket.slot,
+      startIndex: bucket.startIndex,
+      endIndex: bucket.endIndex,
+      isBucketed: layout.isBucketed,
+      mode,
+      value: bucket.value.value,
+      label,
+      firstLabel,
+      lastLabel,
+      xCss,
+      yCss,
+    };
+  }
+
+  const { low, high } = bucket.value;
+  return {
+    index: bucket.slot,
+    startIndex: bucket.startIndex,
+    endIndex: bucket.endIndex,
+    isBucketed: layout.isBucketed,
+    mode,
+    value: low === high ? low : undefined,
+    low,
+    high,
+    label,
+    firstLabel,
+    lastLabel,
+    xCss,
+    yCss,
+  };
 }
 
 function rgbaToCss(c: RgbaColor): string {
@@ -284,10 +638,24 @@ function brighten(c: RgbaColor, amount = 0.22): RgbaColor {
   ];
 }
 
+function overflowEquals(a: BarOverflow, b: BarOverflow): boolean {
+  if (a.mode !== b.mode) return false;
+  if (a.mode === 'minmax' && b.mode === 'minmax') return true;
+  if (a.mode === 'aggregate' && b.mode === 'aggregate') {
+    return a.func === b.func && a.minSlotPx === b.minSlotPx;
+  }
+  return false;
+}
+
+function paddingEquals(a: Padding, b: Padding): boolean {
+  return a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left;
+}
+
 /**
  * Minimal Canvas2D signed bar chart rendered with `fillRect`.
- * Supports configurable padding, 2px grey zero stubs, and optional hover highlight/tooltip.
- * No pan, zoom, crosshair, axes, or HUD.
+ * Supports configurable padding, overflow bucketing (`minmax` / `aggregate`),
+ * 2px grey zero stubs, and optional hover highlight/tooltip.
+ * Buckets and layout are recomputed only when data, width, DPR, or layout options change — never on hover.
  */
 export class SignedBarChart {
   private readonly canvas: HTMLCanvasElement;
@@ -299,6 +667,10 @@ export class SignedBarChart {
   private zeroLineColor: string;
   private dpr: number;
   private lastLayout: BarSeriesLayout | null = null;
+  private layoutDirty = true;
+  private lastWidthPx = 0;
+  private lastHeightPx = 0;
+  private lastDpr = 0;
   private hoveredIndex: number | null = null;
   private readonly onHover?: (info: BarHoverInfo | null) => void;
   private readonly handleMouseMove?: (e: MouseEvent) => void;
@@ -315,6 +687,7 @@ export class SignedBarChart {
       ...DEFAULT_BAR_STYLE,
       ...options.style,
       padding: { ...(options.style?.padding ?? DEFAULT_BAR_STYLE.padding) },
+      overflow: options.style?.overflow ? { ...options.style.overflow } : { ...DEFAULT_BAR_STYLE.overflow },
     };
     this.background = options.background ?? '#131722';
     this.zeroLineColor = options.zeroLineColor ?? 'rgba(120, 123, 134, 0.55)';
@@ -345,15 +718,29 @@ export class SignedBarChart {
     this.values = Array.from(data.values);
     this.labels = data.labels ? data.labels.slice() : undefined;
     this.hoveredIndex = null;
+    this.layoutDirty = true;
     this.render();
   }
 
   setStyle(style: Partial<BarStyle>): void {
+    const nextPadding = style.padding ? { ...style.padding } : this.style.padding;
+    const nextOverflow = style.overflow ? { ...style.overflow } : this.style.overflow;
+    const nextGap = style.gapRatio ?? this.style.gapRatio;
+    const affectsLayout =
+      nextGap !== this.style.gapRatio ||
+      !paddingEquals(nextPadding, this.style.padding) ||
+      !overflowEquals(nextOverflow, this.style.overflow);
+
     this.style = {
       ...this.style,
       ...style,
-      padding: style.padding ? { ...style.padding } : this.style.padding,
+      padding: nextPadding,
+      overflow: nextOverflow,
     };
+    if (affectsLayout) {
+      this.hoveredIndex = null;
+      this.layoutDirty = true;
+    }
     if (!this.style.showTooltip && this.hoveredIndex !== null) {
       this.hoveredIndex = null;
       this.onHover?.(null);
@@ -367,19 +754,15 @@ export class SignedBarChart {
       this.clearHover();
       return null;
     }
-    const idx = hitTestBar(this.values, this.lastLayout, xCss * this.dpr, yCss * this.dpr);
-    if (idx === this.hoveredIndex) {
-      return idx === null
-        ? null
-        : { index: idx, value: this.values[idx], label: this.labels?.[idx], xCss, yCss };
+    const bucket = hitTestBucket(this.lastLayout, xCss * this.dpr, yCss * this.dpr);
+    const info = bucket ? buildHoverInfo(bucket, this.lastLayout, this.labels, xCss, yCss) : null;
+    const nextIdx = info?.index ?? null;
+    if (nextIdx === this.hoveredIndex) {
+      return info;
     }
-    this.hoveredIndex = idx;
-    const info =
-      idx === null
-        ? null
-        : { index: idx, value: this.values[idx], label: this.labels?.[idx], xCss, yCss };
+    this.hoveredIndex = nextIdx;
     this.onHover?.(info);
-    this.render();
+    this.draw();
     return info;
   }
 
@@ -387,7 +770,7 @@ export class SignedBarChart {
     if (this.hoveredIndex === null) return;
     this.hoveredIndex = null;
     this.onHover?.(null);
-    this.render();
+    this.draw();
   }
 
   getData(): { values: number[]; labels?: string[] } {
@@ -406,6 +789,7 @@ export class SignedBarChart {
       showZeroLine: this.style.showZeroLine,
       showTooltip: this.style.showTooltip,
       padding: { ...this.style.padding },
+      overflow: { ...this.style.overflow },
     };
   }
 
@@ -414,28 +798,51 @@ export class SignedBarChart {
   }
 
   resize(widthCss?: number, heightCss?: number, dpr?: number): void {
-    if (dpr !== undefined && dpr > 0) {
+    if (dpr !== undefined && dpr > 0 && dpr !== this.dpr) {
       this.dpr = dpr;
+      this.layoutDirty = true;
     }
     const w = widthCss ?? this.canvas.clientWidth ?? this.canvas.width;
     const h = heightCss ?? this.canvas.clientHeight ?? this.canvas.height;
-    this.canvas.width = Math.max(1, Math.round(w * this.dpr));
-    this.canvas.height = Math.max(1, Math.round(h * this.dpr));
+    const nextW = Math.max(1, Math.round(w * this.dpr));
+    const nextH = Math.max(1, Math.round(h * this.dpr));
+    if (nextW !== this.canvas.width || nextH !== this.canvas.height) {
+      this.canvas.width = nextW;
+      this.canvas.height = nextH;
+      this.layoutDirty = true;
+    }
     this.render();
   }
 
   render(): void {
     const w = this.canvas.width;
     const h = this.canvas.height;
+    if (
+      this.layoutDirty ||
+      this.lastLayout === null ||
+      w !== this.lastWidthPx ||
+      h !== this.lastHeightPx ||
+      this.dpr !== this.lastDpr
+    ) {
+      this.lastLayout = computeBarLayout(this.values, w, h, this.style, this.dpr);
+      this.lastWidthPx = w;
+      this.lastHeightPx = h;
+      this.lastDpr = this.dpr;
+      this.layoutDirty = false;
+    }
+    this.draw();
+  }
+
+  private draw(): void {
+    const w = this.canvas.width;
+    const h = this.canvas.height;
     const ctx = this.ctx;
+    const layout = this.lastLayout;
 
     ctx.fillStyle = this.background;
     ctx.fillRect(0, 0, w, h);
 
-    const layout = computeBarLayout(this.values, w, h, this.style, this.dpr);
-    this.lastLayout = layout;
-
-    if (isPlotRectEmpty(layout.plotRect)) {
+    if (!layout || isPlotRectEmpty(layout.plotRect)) {
       return;
     }
 
@@ -448,7 +855,10 @@ export class SignedBarChart {
     const activeHover = this.style.showTooltip ? this.hoveredIndex : null;
 
     if (this.style.showZeroLine) {
-      const zy = Math.min(layout.plotRect.y + layout.plotRect.height - 1, Math.max(layout.plotRect.y, layout.zeroY));
+      const zy = Math.min(
+        layout.plotRect.y + layout.plotRect.height - 1,
+        Math.max(layout.plotRect.y, layout.zeroY)
+      );
       ctx.fillStyle = this.zeroLineColor;
       ctx.fillRect(layout.plotRect.x, zy, layout.plotRect.width, 1);
     }

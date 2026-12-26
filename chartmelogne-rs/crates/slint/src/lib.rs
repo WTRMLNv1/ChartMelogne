@@ -5,9 +5,16 @@ pub mod manifest;
 pub mod screenshot;
 pub mod stream;
 
-pub use bar_chart::{attach_bar_chart, run_bar_chart_app, BarChartController, BarTooltipUiState};
+pub use bar_chart::{
+    attach_bar_chart, format_bucket_tooltip, run_bar_chart_app, BarChartController,
+    BarTooltipUiState,
+};
 pub use chartmelogne_core::{
-    bar_series::{BarGpuInstance, BarRange, BarRect, BarSeries, BarSeriesError, BarSeriesLayout, BarStyle},
+    bar_series::{
+        bucket_bar_values, compute_bucket_range, AggregateFn, BarBucket, BarBucketValue,
+        BarBuckets, BarGpuInstance, BarRange, BarRect, BarSeries, BarSeriesError, BarSeriesLayout,
+        BarStyle, Overflow, DEFAULT_MIN_SLOT_PX, ZERO_STUB_HEIGHT_PX,
+    },
     candle_store::{CandleStore, MarkerHit},
     format::{format_volume, to_fixed},
     padding::{Padding, PlotRect},
