@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ChartMelogne - Small Charts Grid Benchmark</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        background: #0d1117;
+        color: #d1d4dc;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        overflow-y: auto;
+      }
+      #grid {
+        display: grid;
+        grid-template-columns: repeat(4, 296px);
+        gap: 12px;
+        padding: 16px;
+        width: fit-content;
+      }
+      .card {
+        width: 296px;
+        height: 140px;
+        background: #131722;
+        border: 1px solid #252a36;
+        border-radius: 6px;
+        padding: 4px 8px 8px 8px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .card-title {
+        font-size: 10px;
+        color: #8c94a6;
+        height: 16px;
+        line-height: 16px;
+        flex-shrink: 0;
+      }
+      .chart-host {
+        width: 280px;
+        height: 112px;
+        position: relative;
+        flex-shrink: 0;
+      }
+      .chart-host canvas {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="grid"></div>
+    <script type="module" src="/src/small-charts.ts"></script>
+  </body>
+</html>
