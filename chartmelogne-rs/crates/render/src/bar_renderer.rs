@@ -3,7 +3,7 @@
 use chartmelogne_core::bar_series::{
     bucket_bar_values, BarBuckets, BarGpuInstance, BarRange, BarSeries, BarStyle,
 };
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 pub const BAR_SHADER_SRC: &str = include_str!("bar.wgsl");
@@ -42,8 +42,12 @@ struct BarUniforms {
 
 /// Immutable GPU resources shared by all [`BarRenderer`] instances on the
 /// same `(wgpu::Device, wgpu::TextureFormat)`.
+///
+/// Construct once per `(device, format)` and pass clones of the returned `Arc`
+/// to [`BarRenderer::new_with_shared`]. (Explicit sharing is used instead of a
+/// global cache because `wgpu::Device::eq` in `wgpu 30` compares `DeviceId`
+/// without the `wgpu_core` context, so separate `wgpu::Instance`s can collide.)
 pub struct SharedBarResources {
-    device: wgpu::Device,
     format: wgpu::TextureFormat,
     bar_pipeline: wgpu::RenderPipeline,
     zero_line_pipeline: wgpu::RenderPipeline,
@@ -52,7 +56,7 @@ pub struct SharedBarResources {
 }
 
 impl SharedBarResources {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Arc<Self> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Signed Bar Shader"),
             source: wgpu::ShaderSource::Wgsl(BAR_SHADER_SRC.into()),
@@ -165,49 +169,18 @@ impl SharedBarResources {
             usage: wgpu::BufferUsages::VERTEX,
         });
 
-        Self {
-            device: device.clone(),
+        Arc::new(Self {
             format,
             bar_pipeline,
             zero_line_pipeline,
             bind_group_layout,
             unit_buffer,
-        }
+        })
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
     }
-}
-
-fn bar_shared_cache() -> &'static Mutex<Vec<(wgpu::TextureFormat, Weak<SharedBarResources>)>> {
-    static CACHE: OnceLock<Mutex<Vec<(wgpu::TextureFormat, Weak<SharedBarResources>)>>> =
-        OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-/// Look up or create shared [`SharedBarResources`] for `(device, format)`.
-/// The cache holds only [`Weak`] references, so dropped devices are never leaked.
-pub fn get_or_create_shared_bar_resources(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-) -> Arc<SharedBarResources> {
-    let mut cache = bar_shared_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    cache.retain(|(_, w)| w.strong_count() > 0);
-    for (fmt, weak) in cache.iter() {
-        if *fmt == format {
-            if let Some(shared) = weak.upgrade() {
-                if shared.device == *device {
-                    return shared;
-                }
-            }
-        }
-    }
-    let shared = Arc::new(SharedBarResources::new(device, format));
-    cache.push((format, Arc::downgrade(&shared)));
-    shared
 }
 
 /// GPU renderer that draws a [`BarSeries`] with one instanced quad per bar,
@@ -243,7 +216,7 @@ pub struct BarRenderer {
 
 impl BarRenderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let shared = get_or_create_shared_bar_resources(device, format);
+        let shared = SharedBarResources::new(device, format);
         Self::new_with_shared(device, queue, format, shared)
     }
 
@@ -254,7 +227,6 @@ impl BarRenderer {
         shared: Arc<SharedBarResources>,
     ) -> Self {
         debug_assert_eq!(shared.format, format);
-        debug_assert_eq!(shared.device, *device);
 
         let uniform_size = std::mem::size_of::<BarUniforms>() as u64;
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {

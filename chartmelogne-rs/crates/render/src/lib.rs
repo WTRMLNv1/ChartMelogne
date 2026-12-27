@@ -1,11 +1,9 @@
 //! Candle and grid renderer ported from TypeScript/WebGL2 to wgpu 30 + WGSL.
 
 pub mod bar_renderer;
-pub use bar_renderer::{
-    get_or_create_shared_bar_resources, BarRenderer, SharedBarResources, BAR_SHADER_SRC,
-};
+pub use bar_renderer::{BarRenderer, SharedBarResources, BAR_SHADER_SRC};
 
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 /// 12 vertices: 2 triangles for wick (part = 0.0), 2 triangles for body (part = 1.0)
@@ -200,8 +198,12 @@ impl Default for ViewParams {
 
 /// Immutable GPU resources shared by all [`ChartRenderer`] instances on the
 /// same `(wgpu::Device, wgpu::TextureFormat)`.
+///
+/// Construct once per `(device, format)` and pass clones of the returned `Arc`
+/// to [`ChartRenderer::new_with_shared`]. (Explicit sharing is used instead of a
+/// global cache because `wgpu::Device::eq` in `wgpu 30` compares `DeviceId`
+/// without the `wgpu_core` context, so separate `wgpu::Instance`s can collide.)
 pub struct SharedChartResources {
-    device: wgpu::Device,
     format: wgpu::TextureFormat,
 
     pipeline: wgpu::RenderPipeline,
@@ -226,7 +228,7 @@ pub struct SharedChartResources {
 }
 
 impl SharedChartResources {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Arc<Self> {
         // 1. Candle pipeline
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Candle Shader"),
@@ -723,8 +725,7 @@ impl SharedChartResources {
             cache: None,
         });
 
-        Self {
-            device: device.clone(),
+        Arc::new(Self {
             format,
             pipeline,
             uniform_bind_group_layout,
@@ -740,42 +741,12 @@ impl SharedChartResources {
             indicator_bind_group_layout,
             marker_pipeline,
             marker_bind_group_layout,
-        }
+        })
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
     }
-}
-
-fn chart_shared_cache() -> &'static Mutex<Vec<(wgpu::TextureFormat, Weak<SharedChartResources>)>> {
-    static CACHE: OnceLock<Mutex<Vec<(wgpu::TextureFormat, Weak<SharedChartResources>)>>> =
-        OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-/// Look up or create shared [`SharedChartResources`] for `(device, format)`.
-/// The cache holds only [`Weak`] references, so dropped devices are never leaked.
-pub fn get_or_create_shared_chart_resources(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-) -> Arc<SharedChartResources> {
-    let mut cache = chart_shared_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    cache.retain(|(_, w)| w.strong_count() > 0);
-    for (fmt, weak) in cache.iter() {
-        if *fmt == format {
-            if let Some(shared) = weak.upgrade() {
-                if shared.device == *device {
-                    return shared;
-                }
-            }
-        }
-    }
-    let shared = Arc::new(SharedChartResources::new(device, format));
-    cache.push((format, Arc::downgrade(&shared)));
-    shared
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -911,7 +882,7 @@ pub struct ChartRenderer {
 
 impl ChartRenderer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let shared = get_or_create_shared_chart_resources(device, format);
+        let shared = SharedChartResources::new(device, format);
         Self::new_with_shared(device, queue, format, shared)
     }
 
@@ -922,7 +893,6 @@ impl ChartRenderer {
         shared: Arc<SharedChartResources>,
     ) -> Self {
         debug_assert_eq!(shared.format, format);
-        debug_assert_eq!(shared.device, *device);
 
         let initial_capacity = 1024usize;
 

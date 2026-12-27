@@ -12,7 +12,10 @@ use chartmelogne_core::candle_store::CandleStore;
 use chartmelogne_core::padding::Padding;
 use chartmelogne_core::synthetic::{generate_synthetic_candles, Mulberry32, SyntheticDataOptions};
 use chartmelogne_core::types::ChartType;
-use chartmelogne_render::{BarRenderer, ChartRenderer, ViewParams};
+use chartmelogne_render::{
+    BarRenderer, ChartRenderer, SharedBarResources, SharedChartResources, ViewParams,
+};
+use std::sync::Arc;
 use chartmelogne_slint::{ComponentHandle, ModelRc, VecModel};
 use serde::Serialize;
 use slint::wgpu_30::wgpu;
@@ -514,11 +517,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut line_ms = 0.0;
                     let mut bar_ms = 0.0;
                     let format = wgpu::TextureFormat::Rgba8Unorm;
+                    let shared_chart = if st.line_count > 0 {
+                        let t0 = Instant::now();
+                        let s = SharedChartResources::new(device, format);
+                        line_ms += t0.elapsed().as_secs_f64() * 1000.0;
+                        Some(s)
+                    } else {
+                        None
+                    };
+                    let shared_bar = if st.bar_count > 0 {
+                        let t0 = Instant::now();
+                        let s = SharedBarResources::new(device, format);
+                        bar_ms += t0.elapsed().as_secs_f64() * 1000.0;
+                        Some(s)
+                    } else {
+                        None
+                    };
 
                     for idx in 0..st.count {
                         if idx % 2 == 0 {
                             let t0 = Instant::now();
-                            let renderer = ChartRenderer::new(device, queue, format);
+                            let renderer = ChartRenderer::new_with_shared(
+                                device,
+                                queue,
+                                format,
+                                Arc::clone(shared_chart.as_ref().unwrap()),
+                            );
                             line_ms += t0.elapsed().as_secs_f64() * 1000.0;
                             let (store, view_base) = make_seeded_line_store(1000 + idx as u32);
                             st.items.push(ChartItem::Line {
@@ -528,7 +552,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             });
                         } else {
                             let t0 = Instant::now();
-                            let mut renderer = BarRenderer::new(device, queue, format);
+                            let mut renderer = BarRenderer::new_with_shared(
+                                device,
+                                queue,
+                                format,
+                                Arc::clone(shared_bar.as_ref().unwrap()),
+                            );
                             bar_ms += t0.elapsed().as_secs_f64() * 1000.0;
                             renderer.set_style(BarStyle {
                                 gap_ratio: 0.2,
@@ -932,12 +961,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     // Triangle wave 0 -> 1 -> 0
                                     let wave = if t < 0.5 { t * 2.0 } else { (1.0 - t) * 2.0 };
                                     ui.set_scroll_pos_y(wave * max_scroll);
-                                    st.scroll_idx += 1;
                                     ui.window().request_redraw();
                                 },
                             );
                             st.scroll_timer = Some(timer);
                         }
+                    } else if st.is_bench && !st.scroll_done {
+                        // Advance one scroll step per actually rendered frame so no rows are skipped.
+                        st.scroll_idx += 1;
                     }
                 }
                 slint::RenderingState::RenderingTeardown => {
