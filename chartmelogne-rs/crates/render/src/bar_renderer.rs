@@ -238,6 +238,7 @@ pub struct BarRenderer {
     plot_height: u32,
     texture: wgpu::Texture,
     texture_view: wgpu::TextureView,
+    dirty: bool,
 }
 
 impl BarRenderer {
@@ -310,6 +311,7 @@ impl BarRenderer {
             plot_height,
             texture,
             texture_view,
+            dirty: true,
         }
     }
 
@@ -342,6 +344,7 @@ impl BarRenderer {
                 .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
         }
         self.instance_count = instances.len();
+        self.dirty = true;
     }
 
     /// Convenience method for standalone callers: bucket `series` for the current physical plot
@@ -355,26 +358,54 @@ impl BarRenderer {
 
     /// Update visual styling (colors, gap ratio, padding, tooltip, zero baseline).
     pub fn set_style(&mut self, style: BarStyle) {
-        self.style = style;
-        if !style.show_tooltip {
+        if self.style != style {
+            self.style = style;
+            self.dirty = true;
+        }
+        if !style.show_tooltip && self.hovered_index.is_some() {
             self.hovered_index = None;
+            self.dirty = true;
         }
     }
 
     pub fn set_hovered_index(&mut self, index: Option<usize>) {
-        self.hovered_index = if self.style.show_tooltip { index } else { None };
+        let next = if self.style.show_tooltip { index } else { None };
+        if self.hovered_index != next {
+            self.hovered_index = next;
+            self.dirty = true;
+        }
     }
 
     pub fn set_dpr(&mut self, dpr: f32) {
-        self.dpr = if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 };
+        let next = if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 };
+        if (self.dpr - next).abs() > f32::EPSILON {
+            self.dpr = next;
+            self.dirty = true;
+        }
     }
 
     pub fn set_background(&mut self, color: wgpu::Color) {
-        self.background = color;
+        if self.background != color {
+            self.background = color;
+            self.dirty = true;
+        }
     }
 
     pub fn set_zero_line_color(&mut self, color: [f32; 4]) {
-        self.zero_line_color = color;
+        if self.zero_line_color != color {
+            self.zero_line_color = color;
+            self.dirty = true;
+        }
+    }
+
+    /// Force the next [`Self::render`] call to redraw even if inputs have not changed.
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Returns `true` if data, size, DPR, style, or hover state changed since the last render.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
     }
 
     /// Resize the offscreen render target (only uniforms change on next draw).
@@ -389,11 +420,16 @@ impl BarRenderer {
         self.texture_view = texture_view;
         self.plot_width = w;
         self.plot_height = h;
+        self.dirty = true;
     }
 
     /// Encode a single render pass clearing the target and drawing zero line + bars.
-    /// When padding consumes the entire target, only clears (draws nothing).
+    /// Skips encoding when data, size, DPR, style, and hover state have not changed
+    /// since the previous render. When padding consumes the entire target, only clears (draws nothing).
     pub fn render(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if !self.dirty {
+            return;
+        }
         let pad = self.style.padding.to_physical(self.dpr);
         let plot_rect = pad.inset_rect(self.plot_width as f32, self.plot_height as f32);
 
@@ -456,6 +492,7 @@ impl BarRenderer {
             rpass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             rpass.draw(0..6, 0..self.instance_count as u32);
         }
+        self.dirty = false;
     }
 
     pub fn texture(&self) -> &wgpu::Texture {

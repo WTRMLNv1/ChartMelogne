@@ -778,6 +778,89 @@ pub fn get_or_create_shared_chart_resources(
     shared
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct ChartRenderKey {
+    data_version: u64,
+    plot_width: u32,
+    plot_height: u32,
+    padding_bits: Option<[u32; 4]>,
+    from_index: u32,
+    px_per_bar: u32,
+    y_min: u32,
+    y_max: u32,
+    base_price: u32,
+    count: usize,
+    dpr: u32,
+    up_color: [u32; 4],
+    down_color: [u32; 4],
+    clear_color: [u64; 4],
+    grid_color: Option<[u32; 4]>,
+    horizontal_grid_y: Vec<u32>,
+    vertical_grid_x: Vec<u32>,
+    show_volume: bool,
+    volume_max: u32,
+    volume_height_ratio: u32,
+    volume_up_color: [u32; 4],
+    volume_down_color: [u32; 4],
+    show_axes: bool,
+    chart_type: chartmelogne_core::types::ChartType,
+    show_indicators: bool,
+    show_markers: bool,
+}
+
+impl ChartRenderKey {
+    fn from_inputs(
+        data_version: u64,
+        plot_width: u32,
+        plot_height: u32,
+        view: &ViewParams,
+        clear_color: wgpu::Color,
+        padding: Option<chartmelogne_core::padding::Padding>,
+    ) -> Self {
+        let f4 = |c: [f32; 4]| [c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits()];
+        Self {
+            data_version,
+            plot_width,
+            plot_height,
+            padding_bits: padding.map(|p| {
+                [
+                    p.top.to_bits(),
+                    p.right.to_bits(),
+                    p.bottom.to_bits(),
+                    p.left.to_bits(),
+                ]
+            }),
+            from_index: view.from_index.to_bits(),
+            px_per_bar: view.px_per_bar.to_bits(),
+            y_min: view.y_min.to_bits(),
+            y_max: view.y_max.to_bits(),
+            base_price: view.base_price.to_bits(),
+            count: view.count,
+            dpr: view.dpr.to_bits(),
+            up_color: f4(view.up_color),
+            down_color: f4(view.down_color),
+            clear_color: [
+                clear_color.r.to_bits(),
+                clear_color.g.to_bits(),
+                clear_color.b.to_bits(),
+                clear_color.a.to_bits(),
+            ],
+            grid_color: view.grid_color.map(f4),
+            horizontal_grid_y: view.horizontal_grid_y.iter().map(|v| v.to_bits()).collect(),
+            vertical_grid_x: view.vertical_grid_x.iter().map(|v| v.to_bits()).collect(),
+            show_volume: view.show_volume,
+            volume_max: view.volume_max.to_bits(),
+            volume_height_ratio: view.volume_height_ratio.to_bits(),
+            volume_up_color: f4(view.volume_up_color),
+            volume_down_color: f4(view.volume_down_color),
+            show_axes: view.show_axes,
+            chart_type: view.chart_type,
+            show_indicators: view.show_indicators,
+            show_markers: view.show_markers,
+        }
+    }
+}
+
 pub struct ChartRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -821,6 +904,9 @@ pub struct ChartRenderer {
     plot_height: u32,
     texture: wgpu::Texture,
     texture_view: wgpu::TextureView,
+
+    data_version: u64,
+    last_render_key: Option<ChartRenderKey>,
 }
 
 impl ChartRenderer {
@@ -1026,6 +1112,40 @@ impl ChartRenderer {
             plot_height,
             texture,
             texture_view,
+            data_version: 0,
+            last_render_key: None,
+        }
+    }
+
+    /// Force the next [`Self::render`] / [`Self::render_with_padding`] call to redraw
+    /// even if data, size, and view parameters have not changed.
+    pub fn mark_dirty(&mut self) {
+        self.last_render_key = None;
+    }
+
+    /// Returns `true` if the given inputs differ from the last rendered frame
+    /// (or if `clear_color` is `None`, which always renders).
+    pub fn needs_render(
+        &self,
+        view: &ViewParams,
+        padding: Option<chartmelogne_core::padding::Padding>,
+    ) -> bool {
+        let Some(cc) = view.clear_color else {
+            return true;
+        };
+        match &self.last_render_key {
+            None => true,
+            Some(prev) => {
+                *prev
+                    != ChartRenderKey::from_inputs(
+                        self.data_version,
+                        self.plot_width,
+                        self.plot_height,
+                        view,
+                        cc,
+                        padding,
+                    )
+            }
         }
     }
 
@@ -1059,6 +1179,7 @@ impl ChartRenderer {
         self.texture_view = self
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        self.last_render_key = None;
     }
 
     /// Upload entire OHLC buffer: `ohlc` has 4 floats per bar [o, h, l, c] relative to base_price.
@@ -1087,6 +1208,7 @@ impl ChartRenderer {
         } else if count == 0 {
             self.instance_count = 0;
         }
+        self.data_version = self.data_version.wrapping_add(1);
     }
 
     /// Append a new bar at `index` ([o, h, l, c] relative to base_price).
@@ -1129,6 +1251,7 @@ impl ChartRenderer {
         if index + 1 > self.instance_count {
             self.instance_count = index + 1;
         }
+        self.data_version = self.data_version.wrapping_add(1);
     }
 
     /// Update the bar at `index` in-place (16 bytes write).
@@ -1140,6 +1263,7 @@ impl ChartRenderer {
             if index + 1 > self.instance_count {
                 self.instance_count = index + 1;
             }
+            self.data_version = self.data_version.wrapping_add(1);
         }
     }
 
@@ -1169,6 +1293,7 @@ impl ChartRenderer {
         } else if count == 0 {
             self.volume_count = 0;
         }
+        self.data_version = self.data_version.wrapping_add(1);
     }
 
     /// Append a volume bar at `index` ([volume, is_up]).
@@ -1209,6 +1334,7 @@ impl ChartRenderer {
         if index + 1 > self.volume_count {
             self.volume_count = index + 1;
         }
+        self.data_version = self.data_version.wrapping_add(1);
     }
 
     /// Update the volume bar at `index` in-place.
@@ -1220,6 +1346,7 @@ impl ChartRenderer {
             if index + 1 > self.volume_count {
                 self.volume_count = index + 1;
             }
+            self.data_version = self.data_version.wrapping_add(1);
         }
     }
 
@@ -1307,12 +1434,14 @@ impl ChartRenderer {
                 bind_group,
             });
         }
+        self.data_version = self.data_version.wrapping_add(1);
     }
 
     /// Remove an indicator series from the GPU renderer.
     pub fn remove_indicator(&mut self, id: &str) -> bool {
         if let Some(pos) = self.indicators.iter().position(|i| i.id == id) {
             self.indicators.remove(pos);
+            self.data_version = self.data_version.wrapping_add(1);
             true
         } else {
             false
@@ -1321,7 +1450,10 @@ impl ChartRenderer {
 
     /// Remove all uploaded indicators from the GPU renderer.
     pub fn clear_indicators(&mut self) {
-        self.indicators.clear();
+        if !self.indicators.is_empty() {
+            self.indicators.clear();
+            self.data_version = self.data_version.wrapping_add(1);
+        }
     }
 
     pub fn indicators(&self) -> &[IndicatorGpuBuffer] {
@@ -1331,6 +1463,7 @@ impl ChartRenderer {
     /// Upload marker instances for rendering (up and down triangles).
     pub fn upload_markers(&mut self, markers: &[chartmelogne_core::types::MarkerGpuInstance]) {
         self.marker_count = markers.len();
+        self.data_version = self.data_version.wrapping_add(1);
         if markers.is_empty() {
             return;
         }
@@ -1356,7 +1489,10 @@ impl ChartRenderer {
 
     /// Clear all uploaded markers.
     pub fn clear_markers(&mut self) {
-        self.marker_count = 0;
+        if self.marker_count != 0 {
+            self.marker_count = 0;
+            self.data_version = self.data_version.wrapping_add(1);
+        }
     }
 
     /// Number of active markers currently uploaded.
@@ -1385,6 +1521,22 @@ impl ChartRenderer {
             return;
         }
 
+        let current_key = view.clear_color.map(|cc| {
+            ChartRenderKey::from_inputs(
+                self.data_version,
+                self.plot_width,
+                self.plot_height,
+                view,
+                cc,
+                padding,
+            )
+        });
+        if let (Some(ref key), Some(ref prev)) = (&current_key, &self.last_render_key) {
+            if key == prev {
+                return;
+            }
+        }
+
         let load_op = match view.clear_color {
             Some(color) => wgpu::LoadOp::Clear(color),
             None => wgpu::LoadOp::Load,
@@ -1411,6 +1563,7 @@ impl ChartRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
+                self.last_render_key = current_key;
                 return;
             }
         }
@@ -1798,6 +1951,8 @@ impl ChartRenderer {
                 rpass.draw(0..3, 0..self.marker_count as u32);
             }
         }
+
+        self.last_render_key = current_key;
     }
 
     pub fn texture(&self) -> &wgpu::Texture {

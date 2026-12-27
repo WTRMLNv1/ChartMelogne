@@ -148,6 +148,8 @@ struct BenchResult {
     idle_measure_ms: f64,
     pid: u32,
     note: String,
+    charts_rendered_total: usize,
+    blank_charts: usize,
     top_scroll_spikes: Vec<ScrollSpike>,
 }
 
@@ -362,11 +364,13 @@ fn make_seeded_bar_series(seed: u32) -> BarSeries {
 
 struct BenchState {
     items: Vec<ChartItem>,
+    rendered_ever: Vec<bool>,
     tiles_model: Rc<VecModel<ChartTile>>,
     count: usize,
     line_count: usize,
     bar_count: usize,
     is_bench: bool,
+    force_visible_redraw: bool,
     start_instant: Instant,
     adapter_name: String,
     adapter_backend: String,
@@ -401,6 +405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let mut count: usize = 50;
     let mut is_bench = false;
+    let mut force_visible_redraw = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -410,6 +415,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--bench" => {
                 is_bench = true;
+            }
+            "--force-visible-redraw" => {
+                force_visible_redraw = true;
             }
             _ => {}
         }
@@ -455,11 +463,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = Rc::new(RefCell::new(BenchState {
         items: Vec::with_capacity(count),
+        rendered_ever: vec![false; count],
         tiles_model,
         count,
         line_count,
         bar_count,
         is_bench,
+        force_visible_redraw,
         start_instant,
         adapter_name,
         adapter_backend,
@@ -602,46 +612,93 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         st.initialized_data = true;
                     }
 
-                    // Phase 1 (unoptimized): render all N charts on first frame and every scroll frame
-                    let should_render = !st.first_frame_done || (st.is_bench && !st.scroll_done);
+                    // Phase 2: cull offscreen charts and skip dirty-clean renderers!
+                    let should_render = !st.first_frame_done || !st.is_bench || !st.scroll_done;
                     if should_render && !st.items.is_empty() {
+                        let scroll_y = ui.get_scroll_pos_y().max(0.0);
+                        let view_h = ui.get_viewport_height_px().max(1.0);
+                        let view_bottom = scroll_y + view_h;
+
                         let r_start = Instant::now();
                         let mut line_encode_ms = 0.0;
                         let mut bar_encode_ms = 0.0;
-                        let mut encoder =
-                            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                                label: Some("Small Charts Grid Encoder"),
+                        let mut encoder: Option<wgpu::CommandEncoder> = None;
+                        let force_vis = st.force_visible_redraw && st.first_frame_done && !st.scroll_done;
+                        let num_items = st.items.len();
+
+                        for idx in 0..num_items {
+                            let row = idx / COLS;
+                            let card_top = OUTER_PAD + (row as f32) * (CARD_H + GAP);
+                            let card_bottom = card_top + CARD_H;
+                            if card_bottom < scroll_y || card_top > view_bottom {
+                                continue;
+                            }
+
+                            let needs_draw = match &mut st.items[idx] {
+                                ChartItem::Line {
+                                    renderer,
+                                    view_base,
+                                    ..
+                                } => {
+                                    if force_vis {
+                                        renderer.mark_dirty();
+                                    }
+                                    renderer.needs_render(view_base, None)
+                                }
+                                ChartItem::Bar { renderer, .. } => {
+                                    if force_vis {
+                                        renderer.mark_dirty();
+                                    }
+                                    renderer.is_dirty()
+                                }
+                            };
+                            if !needs_draw {
+                                continue;
+                            }
+
+                            let enc = encoder.get_or_insert_with(|| {
+                                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("Small Charts Grid Encoder"),
+                                })
                             });
-                        for item in &mut st.items {
-                            match item {
+                            match &mut st.items[idx] {
                                 ChartItem::Line {
                                     renderer,
                                     view_base,
                                     ..
                                 } => {
                                     let t0 = Instant::now();
-                                    renderer.render(&mut encoder, view_base);
+                                    renderer.render(enc, view_base);
                                     line_encode_ms += t0.elapsed().as_secs_f64() * 1000.0;
                                 }
                                 ChartItem::Bar { renderer, .. } => {
                                     let t0 = Instant::now();
-                                    renderer.render(&mut encoder);
+                                    renderer.render(enc);
                                     bar_encode_ms += t0.elapsed().as_secs_f64() * 1000.0;
                                 }
                             }
+                            st.rendered_ever[idx] = true;
                         }
-                        let tf = Instant::now();
-                        let cmd_buf = encoder.finish();
-                        let finish_ms = tf.elapsed().as_secs_f64() * 1000.0;
-                        let ts = Instant::now();
-                        queue.submit(Some(cmd_buf));
-                        let submit_ms = ts.elapsed().as_secs_f64() * 1000.0;
+
+                        let (finish_ms, submit_ms) = if let Some(enc) = encoder {
+                            let tf = Instant::now();
+                            let cmd_buf = enc.finish();
+                            let fin = tf.elapsed().as_secs_f64() * 1000.0;
+                            let ts = Instant::now();
+                            queue.submit(Some(cmd_buf));
+                            let sub = ts.elapsed().as_secs_f64() * 1000.0;
+                            (fin, sub)
+                        } else {
+                            (0.0, 0.0)
+                        };
 
                         if !st.first_frame_done {
-                            let _ = device.poll(wgpu::PollType::Wait {
-                                submission_index: None,
-                                timeout: None,
-                            });
+                            if finish_ms > 0.0 || submit_ms > 0.0 {
+                                let _ = device.poll(wgpu::PollType::Wait {
+                                    submission_index: None,
+                                    timeout: None,
+                                });
+                            }
                             st.first_render_ms = r_start.elapsed().as_secs_f64() * 1000.0;
                         } else if st.is_bench && !st.scroll_done {
                             let total_ms = r_start.elapsed().as_secs_f64() * 1000.0;
@@ -844,7 +901,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                                                     .round()
                                                                     / 10.0,
                                                                 pid: std::process::id(),
-                                                                note: "Phase 1 baseline: all N renderers created independently and redrawn every scroll frame".into(),
+                                                                note: if st.force_visible_redraw {
+                                                                    "Phase 2: shared GPU resources + offscreen culling (visible charts forced dirty every scroll frame)".into()
+                                                                } else {
+                                                                    "Phase 2: shared GPU resources + dirty-tracking + offscreen culling".into()
+                                                                },
+                                                                charts_rendered_total: st.rendered_ever.iter().filter(|&&b| b).count(),
+                                                                blank_charts: st.rendered_ever.iter().filter(|&&b| !b).count(),
                                                                 top_scroll_spikes: top_spikes,
                                                             };
                                                             println!(
