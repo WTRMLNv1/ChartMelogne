@@ -47,6 +47,8 @@ export interface Theme {
 
 export type ChartType = 'candlestick' | 'line' | 'area' | 'none';
 
+export type ChartRendererMode = 'auto' | 'webgl2' | 'canvas2d';
+
 export interface ChartOptions {
   theme?: Theme;
   utcOffsetMinutes?: number;
@@ -60,6 +62,8 @@ export interface ChartOptions {
   showVolume?: boolean;
   showIndicators?: boolean;
   showMarkers?: boolean;
+  /** Rendering backend selection. `'auto'` uses shared WebGL2 (best scroll p99 in benchmarks; pass `'canvas2d'` to opt into plain Canvas2D for small line charts with zero WebGL contexts). */
+  renderer?: ChartRendererMode;
 }
 
 export interface CandleSeriesOptions {

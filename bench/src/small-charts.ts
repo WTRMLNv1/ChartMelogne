@@ -167,6 +167,7 @@ async function run() {
   const params = new URLSearchParams(window.location.search);
   const count = Math.max(0, parseInt(params.get('count') ?? '50', 10) || 0);
   const isBench = params.get('bench') === '1';
+  const rendererParam = (params.get('renderer') ?? 'auto') as 'auto' | 'webgl2' | 'canvas2d';
 
   const grid = document.getElementById('grid')!;
   const lineCharts: Chart[] = [];
@@ -195,6 +196,7 @@ async function run() {
       const t0 = performance.now();
       const chart = createChart(host, {
         chartType: 'line',
+        renderer: rendererParam,
         showAxes: false,
         showVolume: false,
         showIndicators: false,
