@@ -3,6 +3,7 @@
 use chartmelogne_core::bar_series::{
     bucket_bar_values, BarBuckets, BarGpuInstance, BarRange, BarSeries, BarStyle,
 };
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use wgpu::util::DeviceExt;
 
 pub const BAR_SHADER_SRC: &str = include_str!("bar.wgsl");
@@ -39,53 +40,25 @@ struct BarUniforms {
     zero_line_color: [f32; 4],
 }
 
-/// GPU renderer that draws a [`BarSeries`] with one instanced quad per bar,
-/// configurable inset padding, 2px zero stubs, optional hover highlight,
-/// and an optional pixel-snapped zero baseline.
-pub struct BarRenderer {
+/// Immutable GPU resources shared by all [`BarRenderer`] instances on the
+/// same `(wgpu::Device, wgpu::TextureFormat)`.
+pub struct SharedBarResources {
     device: wgpu::Device,
-    queue: wgpu::Queue,
     format: wgpu::TextureFormat,
-
     bar_pipeline: wgpu::RenderPipeline,
     zero_line_pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
     unit_buffer: wgpu::Buffer,
-    uniform_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
-
-    instance_buffer: wgpu::Buffer,
-    instance_capacity: usize,
-    instance_count: usize,
-    slot_count: usize,
-    is_minmax_columns: bool,
-    range: BarRange,
-    style: BarStyle,
-    background: wgpu::Color,
-    zero_line_color: [f32; 4],
-    hovered_index: Option<usize>,
-    dpr: f32,
-
-    plot_width: u32,
-    plot_height: u32,
-    texture: wgpu::Texture,
-    texture_view: wgpu::TextureView,
 }
 
-impl BarRenderer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+impl SharedBarResources {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Signed Bar Shader"),
             source: wgpu::ShaderSource::Wgsl(BAR_SHADER_SRC.into()),
         });
 
         let uniform_size = std::mem::size_of::<BarUniforms>() as u64;
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Signed Bar Uniform Buffer"),
-            size: uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Signed Bar BGL"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -97,15 +70,6 @@ impl BarRenderer {
                     min_binding_size: wgpu::BufferSize::new(uniform_size),
                 },
                 count: None,
-            }],
-        });
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Signed Bar Bind Group"),
-            layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
             }],
         });
 
@@ -201,6 +165,113 @@ impl BarRenderer {
             usage: wgpu::BufferUsages::VERTEX,
         });
 
+        Self {
+            device: device.clone(),
+            format,
+            bar_pipeline,
+            zero_line_pipeline,
+            bind_group_layout,
+            unit_buffer,
+        }
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+}
+
+fn bar_shared_cache() -> &'static Mutex<Vec<(wgpu::TextureFormat, Weak<SharedBarResources>)>> {
+    static CACHE: OnceLock<Mutex<Vec<(wgpu::TextureFormat, Weak<SharedBarResources>)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Look up or create shared [`SharedBarResources`] for `(device, format)`.
+/// The cache holds only [`Weak`] references, so dropped devices are never leaked.
+pub fn get_or_create_shared_bar_resources(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> Arc<SharedBarResources> {
+    let mut cache = bar_shared_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    cache.retain(|(_, w)| w.strong_count() > 0);
+    for (fmt, weak) in cache.iter() {
+        if *fmt == format {
+            if let Some(shared) = weak.upgrade() {
+                if shared.device == *device {
+                    return shared;
+                }
+            }
+        }
+    }
+    let shared = Arc::new(SharedBarResources::new(device, format));
+    cache.push((format, Arc::downgrade(&shared)));
+    shared
+}
+
+/// GPU renderer that draws a [`BarSeries`] with one instanced quad per bar,
+/// configurable inset padding, 2px zero stubs, optional hover highlight,
+/// and an optional pixel-snapped zero baseline.
+pub struct BarRenderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
+
+    shared: Arc<SharedBarResources>,
+    uniform_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+
+    instance_buffer: wgpu::Buffer,
+    instance_capacity: usize,
+    instance_count: usize,
+    slot_count: usize,
+    is_minmax_columns: bool,
+    range: BarRange,
+    style: BarStyle,
+    background: wgpu::Color,
+    zero_line_color: [f32; 4],
+    hovered_index: Option<usize>,
+    dpr: f32,
+
+    plot_width: u32,
+    plot_height: u32,
+    texture: wgpu::Texture,
+    texture_view: wgpu::TextureView,
+}
+
+impl BarRenderer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let shared = get_or_create_shared_bar_resources(device, format);
+        Self::new_with_shared(device, queue, format, shared)
+    }
+
+    pub fn new_with_shared(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        shared: Arc<SharedBarResources>,
+    ) -> Self {
+        debug_assert_eq!(shared.format, format);
+        debug_assert_eq!(shared.device, *device);
+
+        let uniform_size = std::mem::size_of::<BarUniforms>() as u64;
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Signed Bar Uniform Buffer"),
+            size: uniform_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Signed Bar Bind Group"),
+            layout: &shared.bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+
         let instance_capacity = 64;
         let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Signed Bar Instance Buffer"),
@@ -216,9 +287,7 @@ impl BarRenderer {
             device: device.clone(),
             queue: queue.clone(),
             format,
-            bar_pipeline,
-            zero_line_pipeline,
-            unit_buffer,
+            shared,
             uniform_buffer,
             bind_group,
             instance_buffer,
@@ -375,15 +444,15 @@ impl BarRenderer {
         }
 
         rpass.set_bind_group(0, &self.bind_group, &[]);
-        rpass.set_vertex_buffer(0, self.unit_buffer.slice(..));
+        rpass.set_vertex_buffer(0, self.shared.unit_buffer.slice(..));
 
         if self.style.show_zero_line {
-            rpass.set_pipeline(&self.zero_line_pipeline);
+            rpass.set_pipeline(&self.shared.zero_line_pipeline);
             rpass.draw(0..6, 0..1);
         }
 
         if self.instance_count > 0 {
-            rpass.set_pipeline(&self.bar_pipeline);
+            rpass.set_pipeline(&self.shared.bar_pipeline);
             rpass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             rpass.draw(0..6, 0..self.instance_count as u32);
         }

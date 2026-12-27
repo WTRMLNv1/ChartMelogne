@@ -1,8 +1,11 @@
 //! Candle and grid renderer ported from TypeScript/WebGL2 to wgpu 30 + WGSL.
 
 pub mod bar_renderer;
-pub use bar_renderer::{BarRenderer, BAR_SHADER_SRC};
+pub use bar_renderer::{
+    get_or_create_shared_bar_resources, BarRenderer, SharedBarResources, BAR_SHADER_SRC,
+};
 
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use wgpu::util::DeviceExt;
 
 /// 12 vertices: 2 triangles for wick (part = 0.0), 2 triangles for body (part = 1.0)
@@ -195,60 +198,35 @@ impl Default for ViewParams {
     }
 }
 
-pub struct ChartRenderer {
+/// Immutable GPU resources shared by all [`ChartRenderer`] instances on the
+/// same `(wgpu::Device, wgpu::TextureFormat)`.
+pub struct SharedChartResources {
     device: wgpu::Device,
-    queue: wgpu::Queue,
     format: wgpu::TextureFormat,
 
     pipeline: wgpu::RenderPipeline,
+    uniform_bind_group_layout: wgpu::BindGroupLayout,
     unit_buffer: wgpu::Buffer,
-    uniform_buffer: wgpu::Buffer,
-    uniform_bind_group: wgpu::BindGroup,
 
     grid_pipeline: wgpu::RenderPipeline,
-    grid_uniform_buffer: wgpu::Buffer,
-    grid_bind_group: wgpu::BindGroup,
-    grid_vertex_buffer: wgpu::Buffer,
-    grid_vertex_capacity: usize,
-    grid_vertices: Vec<[f32; 2]>,
-
-    instance_buffer: wgpu::Buffer,
-    instance_capacity: usize,
-    instance_count: usize,
+    grid_bind_group_layout: wgpu::BindGroupLayout,
 
     volume_pipeline: wgpu::RenderPipeline,
+    volume_bind_group_layout: wgpu::BindGroupLayout,
     volume_unit_buffer: wgpu::Buffer,
-    volume_uniform_buffer: wgpu::Buffer,
-    volume_bind_group: wgpu::BindGroup,
-    volume_buffer: wgpu::Buffer,
-    volume_capacity: usize,
-    volume_count: usize,
 
     line_pipeline: wgpu::RenderPipeline,
-    line_uniform_buffer: wgpu::Buffer,
-    line_bind_group: wgpu::BindGroup,
-    area_uniform_buffer: wgpu::Buffer,
-    area_bind_group: wgpu::BindGroup,
+    line_bind_group_layout: wgpu::BindGroupLayout,
 
     indicator_pipeline: wgpu::RenderPipeline,
     indicator_bind_group_layout: wgpu::BindGroupLayout,
-    indicators: Vec<IndicatorGpuBuffer>,
 
     marker_pipeline: wgpu::RenderPipeline,
-    marker_uniform_buffer: wgpu::Buffer,
-    marker_bind_group: wgpu::BindGroup,
-    marker_instance_buffer: wgpu::Buffer,
-    marker_capacity: usize,
-    marker_count: usize,
-
-    plot_width: u32,
-    plot_height: u32,
-    texture: wgpu::Texture,
-    texture_view: wgpu::TextureView,
+    marker_bind_group_layout: wgpu::BindGroupLayout,
 }
 
-impl ChartRenderer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+impl SharedChartResources {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         // 1. Candle pipeline
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Candle Shader"),
@@ -256,13 +234,6 @@ impl ChartRenderer {
         });
 
         let uniform_size = std::mem::size_of::<CandleUniforms>() as u64;
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Candle Uniform Buffer"),
-            size: uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let uniform_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Candle Uniform BGL"),
@@ -278,15 +249,6 @@ impl ChartRenderer {
                 }],
             });
 
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Candle Uniform Bind Group"),
-            layout: &uniform_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
-
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Candle Pipeline Layout"),
             bind_group_layouts: &[Some(&uniform_bind_group_layout)],
@@ -299,18 +261,7 @@ impl ChartRenderer {
             usage: wgpu::BufferUsages::VERTEX,
         });
 
-        let initial_capacity = 1024usize;
-        let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Candle Instance Buffer"),
-            size: (initial_capacity * 16) as u64,
-            usage: wgpu::BufferUsages::VERTEX
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-
         let vertex_buffer_layouts = [
-            // Buffer 0: Static unit geometry
             Some(wgpu::VertexBufferLayout {
                 array_stride: 12,
                 step_mode: wgpu::VertexStepMode::Vertex,
@@ -320,7 +271,6 @@ impl ChartRenderer {
                     shader_location: 0,
                 }],
             }),
-            // Buffer 1: Dynamic instance OHLC (16 bytes per instance)
             Some(wgpu::VertexBufferLayout {
                 array_stride: 16,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -373,13 +323,6 @@ impl ChartRenderer {
         });
 
         let grid_uniform_size = std::mem::size_of::<GridUniforms>() as u64;
-        let grid_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Grid Uniform Buffer"),
-            size: grid_uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let grid_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Grid Uniform BGL"),
@@ -394,15 +337,6 @@ impl ChartRenderer {
                     count: None,
                 }],
             });
-
-        let grid_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Grid Uniform Bind Group"),
-            layout: &grid_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: grid_uniform_buffer.as_entire_binding(),
-            }],
-        });
 
         let grid_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -455,14 +389,6 @@ impl ChartRenderer {
             cache: None,
         });
 
-        let grid_vertex_capacity = 256;
-        let grid_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Grid Vertex Buffer"),
-            size: (grid_vertex_capacity * 8) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         // 3. Volume pipeline
         let volume_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Shader"),
@@ -470,13 +396,6 @@ impl ChartRenderer {
         });
 
         let volume_uniform_size = std::mem::size_of::<VolumeUniforms>() as u64;
-        let volume_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Volume Uniform Buffer"),
-            size: volume_uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let volume_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Volume Uniform BGL"),
@@ -492,28 +411,10 @@ impl ChartRenderer {
                 }],
             });
 
-        let volume_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Volume Uniform BG"),
-            layout: &volume_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: volume_uniform_buffer.as_entire_binding(),
-            }],
-        });
-
         let volume_unit_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Volume Unit Vertex Buffer"),
             contents: bytemuck::cast_slice(&HISTOGRAM_UNIT_VERTICES),
             usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let volume_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Volume Instance Buffer"),
-            size: (initial_capacity * 8) as u64,
-            usage: wgpu::BufferUsages::VERTEX
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
         });
 
         let volume_pipeline_layout =
@@ -582,21 +483,6 @@ impl ChartRenderer {
             source: wgpu::ShaderSource::Wgsl(LINE_SHADER_SRC.into()),
         });
 
-        let line_uniform_size = std::mem::size_of::<LineUniforms>() as u64;
-        let line_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Line Uniform Buffer"),
-            size: line_uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let area_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Area Uniform Buffer"),
-            size: line_uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let line_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Line Bind Group Layout"),
@@ -611,24 +497,6 @@ impl ChartRenderer {
                     count: None,
                 }],
             });
-
-        let line_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Line Bind Group"),
-            layout: &line_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: line_uniform_buffer.as_entire_binding(),
-            }],
-        });
-
-        let area_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Area Bind Group"),
-            layout: &line_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: area_uniform_buffer.as_entire_binding(),
-            }],
-        });
 
         let line_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -778,13 +646,6 @@ impl ChartRenderer {
         });
 
         let marker_uniform_size = std::mem::size_of::<MarkerUniforms>() as u64;
-        let marker_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Marker Uniform Buffer"),
-            size: marker_uniform_size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let marker_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Marker Bind Group Layout"),
@@ -799,15 +660,6 @@ impl ChartRenderer {
                     count: None,
                 }],
             });
-
-        let marker_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Marker Bind Group"),
-            layout: &marker_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: marker_uniform_buffer.as_entire_binding(),
-            }],
-        });
 
         let marker_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -871,6 +723,244 @@ impl ChartRenderer {
             cache: None,
         });
 
+        Self {
+            device: device.clone(),
+            format,
+            pipeline,
+            uniform_bind_group_layout,
+            unit_buffer,
+            grid_pipeline,
+            grid_bind_group_layout,
+            volume_pipeline,
+            volume_bind_group_layout,
+            volume_unit_buffer,
+            line_pipeline,
+            line_bind_group_layout,
+            indicator_pipeline,
+            indicator_bind_group_layout,
+            marker_pipeline,
+            marker_bind_group_layout,
+        }
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+}
+
+fn chart_shared_cache() -> &'static Mutex<Vec<(wgpu::TextureFormat, Weak<SharedChartResources>)>> {
+    static CACHE: OnceLock<Mutex<Vec<(wgpu::TextureFormat, Weak<SharedChartResources>)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Look up or create shared [`SharedChartResources`] for `(device, format)`.
+/// The cache holds only [`Weak`] references, so dropped devices are never leaked.
+pub fn get_or_create_shared_chart_resources(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> Arc<SharedChartResources> {
+    let mut cache = chart_shared_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    cache.retain(|(_, w)| w.strong_count() > 0);
+    for (fmt, weak) in cache.iter() {
+        if *fmt == format {
+            if let Some(shared) = weak.upgrade() {
+                if shared.device == *device {
+                    return shared;
+                }
+            }
+        }
+    }
+    let shared = Arc::new(SharedChartResources::new(device, format));
+    cache.push((format, Arc::downgrade(&shared)));
+    shared
+}
+
+pub struct ChartRenderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
+
+    shared: Arc<SharedChartResources>,
+
+    uniform_buffer: wgpu::Buffer,
+    uniform_bind_group: wgpu::BindGroup,
+
+    grid_uniform_buffer: wgpu::Buffer,
+    grid_bind_group: wgpu::BindGroup,
+    grid_vertex_buffer: wgpu::Buffer,
+    grid_vertex_capacity: usize,
+    grid_vertices: Vec<[f32; 2]>,
+
+    instance_buffer: wgpu::Buffer,
+    instance_capacity: usize,
+    instance_count: usize,
+
+    volume_uniform_buffer: wgpu::Buffer,
+    volume_bind_group: wgpu::BindGroup,
+    volume_buffer: wgpu::Buffer,
+    volume_capacity: usize,
+    volume_count: usize,
+
+    line_uniform_buffer: wgpu::Buffer,
+    line_bind_group: wgpu::BindGroup,
+    area_uniform_buffer: wgpu::Buffer,
+    area_bind_group: wgpu::BindGroup,
+
+    indicators: Vec<IndicatorGpuBuffer>,
+
+    marker_uniform_buffer: wgpu::Buffer,
+    marker_bind_group: wgpu::BindGroup,
+    marker_instance_buffer: wgpu::Buffer,
+    marker_capacity: usize,
+    marker_count: usize,
+
+    plot_width: u32,
+    plot_height: u32,
+    texture: wgpu::Texture,
+    texture_view: wgpu::TextureView,
+}
+
+impl ChartRenderer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let shared = get_or_create_shared_chart_resources(device, format);
+        Self::new_with_shared(device, queue, format, shared)
+    }
+
+    pub fn new_with_shared(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        shared: Arc<SharedChartResources>,
+    ) -> Self {
+        debug_assert_eq!(shared.format, format);
+        debug_assert_eq!(shared.device, *device);
+
+        let initial_capacity = 1024usize;
+
+        // 1. Candle per-chart buffers & bind group
+        let uniform_size = std::mem::size_of::<CandleUniforms>() as u64;
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Candle Uniform Buffer"),
+            size: uniform_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Candle Uniform Bind Group"),
+            layout: &shared.uniform_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Candle Instance Buffer"),
+            size: (initial_capacity * 16) as u64,
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        // 2. Grid per-chart buffers & bind group
+        let grid_uniform_size = std::mem::size_of::<GridUniforms>() as u64;
+        let grid_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Grid Uniform Buffer"),
+            size: grid_uniform_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let grid_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Grid Uniform Bind Group"),
+            layout: &shared.grid_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: grid_uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let grid_vertex_capacity = 256;
+        let grid_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Grid Vertex Buffer"),
+            size: (grid_vertex_capacity * 8) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // 3. Volume per-chart buffers & bind group
+        let volume_uniform_size = std::mem::size_of::<VolumeUniforms>() as u64;
+        let volume_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Volume Uniform Buffer"),
+            size: volume_uniform_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let volume_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Volume Uniform BG"),
+            layout: &shared.volume_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: volume_uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let volume_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Volume Instance Buffer"),
+            size: (initial_capacity * 8) as u64,
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        // 4. Line / Area per-chart buffers & bind groups
+        let line_uniform_size = std::mem::size_of::<LineUniforms>() as u64;
+        let line_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Line Uniform Buffer"),
+            size: line_uniform_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let area_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Area Uniform Buffer"),
+            size: line_uniform_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let line_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Line Bind Group"),
+            layout: &shared.line_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: line_uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let area_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Area Bind Group"),
+            layout: &shared.line_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: area_uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        // 5. Marker per-chart buffers & bind group
+        let marker_uniform_size = std::mem::size_of::<MarkerUniforms>() as u64;
+        let marker_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Marker Uniform Buffer"),
+            size: marker_uniform_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let marker_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Marker Bind Group"),
+            layout: &shared.marker_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: marker_uniform_buffer.as_entire_binding(),
+            }],
+        });
         let marker_capacity = 64;
         let marker_instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Marker Instance Buffer"),
@@ -881,7 +971,7 @@ impl ChartRenderer {
             mapped_at_creation: false,
         });
 
-        // 7. Texture setup
+        // 6. Texture setup
         let plot_width = 1;
         let plot_height = 1;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -906,11 +996,9 @@ impl ChartRenderer {
             device: device.clone(),
             queue: queue.clone(),
             format,
-            pipeline,
-            unit_buffer,
+            shared,
             uniform_buffer,
             uniform_bind_group,
-            grid_pipeline,
             grid_uniform_buffer,
             grid_bind_group,
             grid_vertex_buffer,
@@ -919,22 +1007,16 @@ impl ChartRenderer {
             instance_buffer,
             instance_capacity: initial_capacity,
             instance_count: 0,
-            volume_pipeline,
-            volume_unit_buffer,
             volume_uniform_buffer,
             volume_bind_group,
             volume_buffer,
             volume_capacity: initial_capacity,
             volume_count: 0,
-            line_pipeline,
             line_uniform_buffer,
             line_bind_group,
             area_uniform_buffer,
             area_bind_group,
-            indicator_pipeline,
-            indicator_bind_group_layout,
             indicators: Vec::new(),
-            marker_pipeline,
             marker_uniform_buffer,
             marker_bind_group,
             marker_instance_buffer,
@@ -1189,7 +1271,7 @@ impl ChartRenderer {
 
             let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(&format!("Indicator Bind Group {}", id)),
-                layout: &self.indicator_bind_group_layout,
+                layout: &self.shared.indicator_bind_group_layout,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: uniform_buffer.as_entire_binding(),
@@ -1649,7 +1731,7 @@ impl ChartRenderer {
 
             // 1. Draw Grid Lines
             if grid_vertex_count > 0 && view.show_axes {
-                rpass.set_pipeline(&self.grid_pipeline);
+                rpass.set_pipeline(&self.shared.grid_pipeline);
                 rpass.set_bind_group(0, &self.grid_bind_group, &[]);
                 rpass.set_vertex_buffer(0, self.grid_vertex_buffer.slice(..));
                 rpass.draw(0..grid_vertex_count as u32, 0..1);
@@ -1657,18 +1739,18 @@ impl ChartRenderer {
 
             // 2. Draw Volume Histogram
             if should_draw_volume {
-                rpass.set_pipeline(&self.volume_pipeline);
+                rpass.set_pipeline(&self.shared.volume_pipeline);
                 rpass.set_bind_group(0, &self.volume_bind_group, &[]);
-                rpass.set_vertex_buffer(0, self.volume_unit_buffer.slice(..));
+                rpass.set_vertex_buffer(0, self.shared.volume_unit_buffer.slice(..));
                 rpass.set_vertex_buffer(1, self.volume_buffer.slice(..));
                 rpass.draw(0..6, first..(vol_last + 1));
             }
 
             // 3. Draw Candles
             if should_draw_candles {
-                rpass.set_pipeline(&self.pipeline);
+                rpass.set_pipeline(&self.shared.pipeline);
                 rpass.set_bind_group(0, &self.uniform_bind_group, &[]);
-                rpass.set_vertex_buffer(0, self.unit_buffer.slice(..));
+                rpass.set_vertex_buffer(0, self.shared.unit_buffer.slice(..));
                 rpass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 rpass.draw(0..12, first..(candle_last + 1));
             }
@@ -1676,14 +1758,14 @@ impl ChartRenderer {
             // 4. Draw Line / Area
             if should_draw_line {
                 if view.chart_type == chartmelogne_core::types::ChartType::Area {
-                    rpass.set_pipeline(&self.line_pipeline);
+                    rpass.set_pipeline(&self.shared.line_pipeline);
                     rpass.set_bind_group(0, &self.area_bind_group, &[]);
                     rpass.set_vertex_buffer(0, self.instance_buffer.slice(..));
                     rpass.set_vertex_buffer(1, self.instance_buffer.slice(16..));
                     rpass.draw(0..6, first..(last_seg + 1));
                 }
 
-                rpass.set_pipeline(&self.line_pipeline);
+                rpass.set_pipeline(&self.shared.line_pipeline);
                 rpass.set_bind_group(0, &self.line_bind_group, &[]);
                 rpass.set_vertex_buffer(0, self.instance_buffer.slice(..));
                 rpass.set_vertex_buffer(1, self.instance_buffer.slice(16..));
@@ -1692,7 +1774,7 @@ impl ChartRenderer {
 
             // 5. Draw Host Indicators
             if view.show_indicators && !self.indicators.is_empty() {
-                rpass.set_pipeline(&self.indicator_pipeline);
+                rpass.set_pipeline(&self.shared.indicator_pipeline);
                 for ind in &self.indicators {
                     let seg_count = if ind.count >= 2 { ind.count - 1 } else { 0 };
                     let last_seg = ((view.from_index + bars_visible + 2.0).ceil() as isize)
@@ -1710,7 +1792,7 @@ impl ChartRenderer {
 
             // 6. Draw Markers (Up and Down Triangles)
             if view.show_markers && self.marker_count > 0 {
-                rpass.set_pipeline(&self.marker_pipeline);
+                rpass.set_pipeline(&self.shared.marker_pipeline);
                 rpass.set_bind_group(0, &self.marker_bind_group, &[]);
                 rpass.set_vertex_buffer(0, self.marker_instance_buffer.slice(..));
                 rpass.draw(0..3, 0..self.marker_count as u32);
