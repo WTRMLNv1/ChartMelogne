@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-27
+
+### Added
+- Explicit shared GPU resource APIs in `chartmelogne-render`: `SharedChartResources::new(device, format)`, `ChartRenderer::new_with_shared(...)`, `SharedBarResources::new(device, format)`, and `BarRenderer::new_with_shared(...)` (backwards compatible; `::new` signatures unchanged).
+- Single shared offscreen WebGL2 host (`SharedWebGL2Host`) in `@wtrmlnv1/chartmln` with `drawImage` blitting, cached attribute locations, and `webglcontextlost` / `webglcontextrestored` recovery across all live charts.
+- Optional `renderer?: 'auto' | 'webgl2' | 'canvas2d'` option on `ChartOptions` (defaults to `'auto'` = shared WebGL2, with opt-in plain Canvas2D for small line charts), plus `Chart.getRendererKind()` and `Chart.isContextLost()`.
+- Small-charts grid benchmarks (Rust `small_charts_grid` example and web `bench/small-charts.html`) with before/after results in `docs/benchmarks-small-charts.md`.
+- npmjs.org Trusted Publishing (OIDC) job (`publish-npm`) in `.github/workflows/publish.yml`.
+
+### Changed
+- Removed hardcoded `publishConfig.registry` from `web/package.json` so CI targets both GitHub Packages and npmjs.org cleanly.
+
+### Performance
+- **Rust (200 small charts):** shared pipelines/BGLs/static buffers + dirty-tracking + offscreen culling cut renderer creation `427.9 → 35.3 ms` (-91.7%), startup Δ vs 0-chart `-68.0%`, private RAM `579.9 → 289.3 MB` (-50.1%), GPU shared memory `381.7 → 309.7 MB` (-18.9%), and scroll render p50/p99 `7.17 / 268.05 ms → 0.01 / 6.81 ms` (-99.9% / -97.5%).
+- **Web (200 small charts):** shared WebGL2 eliminates Chromium's 16-context eviction (`16/100 live, 84 lost → 1/1 live, 0 lost`), cuts startup `4,841 → 703 ms` (-85.5%), and cuts shader/link sync wait `2,171 → 103 ms` (-95.2%).
+
 ## [1.4.0] - 2026-12-26
 
 ### Added
@@ -107,7 +123,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Performance
 - Single-pass `set_data`, O(1) `update_last`, allocation-free tick/volume formatting, persistent grid VBO, and fat-LTO release profile.
 
-[Unreleased]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/WTRMLNv1/ChartMelogne/compare/v1.3.0...v1.3.1

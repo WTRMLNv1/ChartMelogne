@@ -1,6 +1,6 @@
 <img src=".github/assets/chartmelogne-logo.svg" alt="ChartMelogne">
 
-[![Version 1.4.0](.github/assets/version.svg)](https://github.com/WTRMLNv1/ChartMelogne/releases/latest)
+[![Version 1.5.0](.github/assets/version.svg)](https://github.com/WTRMLNv1/ChartMelogne/releases/latest)
 ![TypeScript](.github/assets/ts.svg)
 ![Rust](.github/assets/rs.svg)
 

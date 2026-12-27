@@ -1,4 +1,4 @@
-# Getting Started with ChartMelogne v1.4.0
+# Getting Started with ChartMelogne v1.5.0
 
 This guide explains how to integrate ChartMelogne into your application, whether you are building a web application with **TypeScript/JavaScript** or a native desktop application with **Rust**.
 
@@ -117,9 +117,9 @@ pollster = "0.4"
 For a complete, interactive desktop charting application:
 ```toml
 [dependencies]
-chartmelogne-core = "1.4.0"
-chartmelogne-render = "1.4.0"
-chartmelogne-slint = "1.4.0"
+chartmelogne-core = "1.5.0"
+chartmelogne-render = "1.5.0"
+chartmelogne-slint = "1.5.0"
 slint = { version = "~1.18", features = ["backend-winit", "renderer-femtovg-wgpu", "unstable-wgpu-30"] }
 ```
 
