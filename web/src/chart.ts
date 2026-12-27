@@ -1,5 +1,9 @@
 import { CandleSeries, type SeriesDataChangeType } from './series/candle-series.js';
-import { CandleRenderer } from './render/candle-renderer.js';
+import {
+  type ChartGpuBuffers,
+  getChartGpuBuffersBytes,
+} from './render/candle-renderer.js';
+import { getSharedWebGL2Host, type SharedWebGL2Host } from './render/shared-gl.js';
 import { StaticAxisRenderer, type ChartLayout } from './render/static-axis-renderer.js';
 import { OverlayRenderer, type CrosshairState } from './render/overlay-renderer.js';
 import { TimeAxis } from './axis/time-axis.js';
@@ -43,10 +47,13 @@ export class Chart {
   private staticCtx: CanvasRenderingContext2D;
   private staticRenderer: StaticAxisRenderer;
 
-  // 2. Series Layer (WebGL2) - candles, volume, line/area, indicators, markers
+  // 2. Series Layer (2D blit target backed by shared offscreen WebGL2 context)
   private seriesCanvas: HTMLCanvasElement;
-  private gl: WebGL2RenderingContext;
-  private candleRenderer: CandleRenderer;
+  private seriesCtx: CanvasRenderingContext2D;
+  private sharedGl: SharedWebGL2Host;
+  private gpuBuffers: ChartGpuBuffers;
+  private unsubscribeContextEvents: () => void;
+  private contextLost = false;
 
   // 3. Overlay Layer (Canvas2D) - crosshair, badges, last-price line, HUD indicators, marker labels
   private overlayCanvas: HTMLCanvasElement;
@@ -107,17 +114,25 @@ export class Chart {
     this.staticCtx = staticCtx;
     this.staticRenderer = new StaticAxisRenderer();
 
-    // 2. Series canvas (WebGL2) - positioned over plot area
+    // 2. Series canvas (2D blit target powered by single shared WebGL2 context)
     this.seriesCanvas = this.createCanvas(2);
-    const gl = this.seriesCanvas.getContext('webgl2', {
-      alpha: true,
-      antialias: false,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: false,
+    const seriesCtx = this.seriesCanvas.getContext('2d');
+    if (!seriesCtx) throw new Error('Failed to create 2D context for series layer');
+    this.seriesCtx = seriesCtx;
+    this.sharedGl = getSharedWebGL2Host();
+    this.gpuBuffers = this.sharedGl.createBuffers();
+    this.unsubscribeContextEvents = this.sharedGl.subscribe({
+      onContextLost: () => {
+        this.contextLost = true;
+        this.seriesCtx.clearRect(0, 0, this.seriesCanvas.width, this.seriesCanvas.height);
+      },
+      onContextRestored: () => {
+        this.contextLost = false;
+        this.gpuBuffers = this.sharedGl.createBuffers();
+        this.reuploadAllGpuData();
+        this.requestRender();
+      },
     });
-    if (!gl) throw new Error('WebGL2 is not supported on this device/browser');
-    this.gl = gl;
-    this.candleRenderer = new CandleRenderer(this.gl);
 
     // 3. Overlay canvas (Canvas2D) - covers full chart
     this.overlayCanvas = this.createCanvas(3);
@@ -241,7 +256,6 @@ export class Chart {
     this.seriesCanvas.height = plotHeightPx;
 
     this.viewport.setSize(plotWidthPx, plotHeightPx, this.dpr);
-    this.gl.viewport(0, 0, plotWidthPx, plotHeightPx);
 
     this.requestRender();
   }
@@ -254,45 +268,61 @@ export class Chart {
     return series;
   }
 
+  private reuploadAllGpuData(): void {
+    if (this.candleSeriesList.length === 0 || this.contextLost || this.sharedGl.isLost()) return;
+    const store = this.candleSeriesList[0].getStore();
+    if (store.count === 0) return;
+    const renderer = this.sharedGl.getRenderer();
+    renderer.uploadDataTo(this.gpuBuffers, store.ohlc, store.count);
+    renderer.uploadVolumeDataTo(this.gpuBuffers, store.volumeInstances, store.count);
+    this.syncIndicatorsAndMarkers();
+  }
+
   private onSeriesDataChanged(series: CandleSeries, type: SeriesDataChangeType, index: number): void {
     const store = series.getStore();
     this.viewport.setTotalBars(store.count);
 
-    if (type === 'full') {
-      this.candleRenderer.uploadData(store.ohlc, store.count);
-      this.candleRenderer.uploadVolumeData(store.volumeInstances, store.count);
-      this.syncIndicatorsAndMarkers();
-      this.fitContent();
-    } else if (type === 'append') {
-      const wasFollowing = this.viewport.isLastBarVisible();
-      if (wasFollowing) {
-        this.viewport.fromIndex += 1;
+    if (!this.contextLost && !this.sharedGl.isLost()) {
+      const renderer = this.sharedGl.getRenderer();
+      if (type === 'full') {
+        renderer.uploadDataTo(this.gpuBuffers, store.ohlc, store.count);
+        renderer.uploadVolumeDataTo(this.gpuBuffers, store.volumeInstances, store.count);
+        this.syncIndicatorsAndMarkers();
+        this.fitContent();
+      } else if (type === 'append') {
+        const wasFollowing = this.viewport.isLastBarVisible();
+        if (wasFollowing) {
+          this.viewport.fromIndex += 1;
+        }
+        renderer.uploadDataTo(this.gpuBuffers, store.ohlc, store.count);
+        renderer.uploadVolumeDataTo(this.gpuBuffers, store.volumeInstances, store.count);
+        this.syncIndicatorsAndMarkers();
+      } else if (type === 'updateLast') {
+        renderer.updateSubDataTo(this.gpuBuffers, store.scratchInstance, index);
+        const isUp = store.getClose(index) >= store.getOpen(index) ? 1.0 : 0.0;
+        renderer.updateVolumeSubDataTo(this.gpuBuffers, new Float32Array([store.volume[index], isUp]), index);
+      } else if (type === 'indicator' || type === 'marker') {
+        this.syncIndicatorsAndMarkers();
       }
-      this.candleRenderer.uploadData(store.ohlc, store.count);
-      this.candleRenderer.uploadVolumeData(store.volumeInstances, store.count);
-      this.syncIndicatorsAndMarkers();
-    } else if (type === 'updateLast') {
-      this.candleRenderer.updateSubData(store.scratchInstance, index);
-      const isUp = store.getClose(index) >= store.getOpen(index) ? 1.0 : 0.0;
-      this.candleRenderer.updateVolumeSubData(new Float32Array([store.volume[index], isUp]), index);
-    } else if (type === 'indicator' || type === 'marker') {
-      this.syncIndicatorsAndMarkers();
+    } else if (type === 'full') {
+      this.fitContent();
     }
 
     this.requestRender();
   }
 
   private syncIndicatorsAndMarkers(): void {
-    if (this.candleSeriesList.length === 0) return;
+    if (this.candleSeriesList.length === 0 || this.contextLost || this.sharedGl.isLost()) return;
     const store = this.candleSeriesList[0].getStore();
+    const renderer = this.sharedGl.getRenderer();
 
     for (const ind of store.indicators) {
       const rel = store.getIndicatorRelativeF32(ind);
-      this.candleRenderer.uploadIndicatorData(ind.id, rel);
+      renderer.uploadIndicatorDataTo(this.gpuBuffers, ind.id, rel);
     }
 
     const gpuMarkers = store.getMarkersGpuInstances();
-    this.candleRenderer.uploadMarkersData(gpuMarkers);
+    renderer.uploadMarkersDataTo(this.gpuBuffers, gpuMarkers);
   }
 
   // Feature Toggles and Controls
@@ -405,7 +435,9 @@ export class Chart {
 
   removeIndicator(id: string): boolean {
     if (this.candleSeriesList.length > 0) {
-      this.candleRenderer.removeIndicatorData(id);
+      if (!this.contextLost && !this.sharedGl.isLost()) {
+        this.sharedGl.getRenderer().removeIndicatorDataFrom(this.gpuBuffers, id);
+      }
       return this.candleSeriesList[0].removeIndicator(id);
     }
     return false;
@@ -505,7 +537,7 @@ export class Chart {
   renderSync(waitForGpu: boolean = false): void {
     this.renderAll();
     if (waitForGpu) {
-      this.candleRenderer.finish();
+      this.sharedGl.finish();
     }
   }
 
@@ -544,12 +576,8 @@ export class Chart {
       },
     });
 
-    // 2. Series layer (WebGL2) - candles, volume, line/area, indicators, markers
-    const gl = this.gl;
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
-    this.candleRenderer.render({
+    // 2. Series layer (shared WebGL2 context blitted to 2D canvas)
+    this.sharedGl.renderAndBlit(this.seriesCtx, this.gpuBuffers, {
       fromIndex: vp.fromIndex,
       barsVisible: vp.barsVisible,
       yMin: vp.yMin,
@@ -607,8 +635,7 @@ export class Chart {
       const mem = s.getStore().getMemoryUsage();
       storeColumnsBytes += mem.storeBytes;
     }
-    const gpuMem = this.candleRenderer.getGpuMemoryUsage();
-    const gpuVboBytes = gpuMem.totalGpuBytes;
+    const gpuVboBytes = getChartGpuBuffersBytes(this.gpuBuffers);
 
     let jsHeapBytes: number | undefined;
     if (typeof performance !== 'undefined' && (performance as any).memory?.usedJSHeapSize) {
@@ -626,10 +653,19 @@ export class Chart {
     };
   }
 
+  getRendererKind(): 'shared-webgl2' | 'canvas2d' {
+    return 'shared-webgl2';
+  }
+
+  isContextLost(): boolean {
+    return this.contextLost || this.sharedGl.isLost();
+  }
+
   destroy(): void {
     this.resizeObserver.disconnect();
     this.interactionHandler.detach();
-    this.candleRenderer.destroy();
+    this.unsubscribeContextEvents();
+    this.sharedGl.destroyBuffers(this.gpuBuffers);
     this.container.innerHTML = '';
   }
 }

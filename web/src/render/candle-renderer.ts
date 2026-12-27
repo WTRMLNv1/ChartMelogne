@@ -401,6 +401,49 @@ export interface CandleRenderParams {
   barsPerNode?: number;
 }
 
+export interface ChartGpuBuffers {
+  instanceVbo: WebGLBuffer;
+  allocatedInstanceCapacity: number;
+  volumeVbo: WebGLBuffer;
+  allocatedVolumeCapacity: number;
+  indicatorBuffers: Map<string, { vbo: WebGLBuffer; capacity: number }>;
+  markerVbo: WebGLBuffer;
+  markerCapacity: number;
+  markerCount: number;
+}
+
+export function createChartGpuBuffers(gl: WebGL2RenderingContext): ChartGpuBuffers {
+  return {
+    instanceVbo: gl.createBuffer()!,
+    allocatedInstanceCapacity: 0,
+    volumeVbo: gl.createBuffer()!,
+    allocatedVolumeCapacity: 0,
+    indicatorBuffers: new Map(),
+    markerVbo: gl.createBuffer()!,
+    markerCapacity: 0,
+    markerCount: 0,
+  };
+}
+
+export function destroyChartGpuBuffers(gl: WebGL2RenderingContext, buffers: ChartGpuBuffers): void {
+  gl.deleteBuffer(buffers.instanceVbo);
+  gl.deleteBuffer(buffers.volumeVbo);
+  for (const entry of buffers.indicatorBuffers.values()) {
+    gl.deleteBuffer(entry.vbo);
+  }
+  buffers.indicatorBuffers.clear();
+  gl.deleteBuffer(buffers.markerVbo);
+}
+
+export function getChartGpuBuffersBytes(buffers: ChartGpuBuffers): number {
+  let bytes = buffers.allocatedInstanceCapacity * 16 + buffers.allocatedVolumeCapacity * 8;
+  for (const entry of buffers.indicatorBuffers.values()) {
+    bytes += entry.capacity * 4;
+  }
+  bytes += buffers.markerCapacity * 48;
+  return bytes;
+}
+
 export class CandleRenderer {
   private gl: WebGL2RenderingContext;
 
@@ -428,6 +471,7 @@ export class CandleRenderer {
   private volumeVao: WebGLVertexArrayObject;
   private volumeUnitVbo: WebGLBuffer;
   private volumeVbo: WebGLBuffer;
+  private aVolDataLoc: number;
   private volFirstIndexLoc: WebGLUniformLocation | null;
   private volFromIndexLoc: WebGLUniformLocation | null;
   private volPxPerBarLoc: WebGLUniformLocation | null;
@@ -441,6 +485,8 @@ export class CandleRenderer {
   // 3. Line / Area pipeline
   private lineProgram: WebGLProgram;
   private lineVao: WebGLVertexArrayObject;
+  private aLineCurrLoc: number;
+  private aLineNextLoc: number;
   private lineFirstIndexLoc: WebGLUniformLocation | null;
   private lineFromIndexLoc: WebGLUniformLocation | null;
   private linePxPerBarLoc: WebGLUniformLocation | null;
@@ -456,6 +502,9 @@ export class CandleRenderer {
   // 4. Indicator pipeline
   private indicatorProgram: WebGLProgram;
   private indicatorBuffers = new Map<string, { vbo: WebGLBuffer; capacity: number }>();
+  private indicatorVao: WebGLVertexArrayObject;
+  private aIndCurrLoc: number;
+  private aIndNextLoc: number;
   private indFirstIndexLoc: WebGLUniformLocation | null;
   private indFromIndexLoc: WebGLUniformLocation | null;
   private indPxPerBarLoc: WebGLUniformLocation | null;
@@ -470,6 +519,9 @@ export class CandleRenderer {
   private markerProgram: WebGLProgram;
   private markerVao: WebGLVertexArrayObject;
   private markerVbo: WebGLBuffer;
+  private aMarkerPosInfoLoc: number;
+  private aMarkerStackInfoLoc: number;
+  private aMarkerColorLoc: number;
   private markerCapacity: number = 0;
   private markerCount: number = 0;
   private mrkFromIndexLoc: WebGLUniformLocation | null;
@@ -519,7 +571,7 @@ export class CandleRenderer {
     // 2. Setup Volume Program
     this.volumeProgram = createProgram(gl, VOLUME_VERTEX_SHADER, CANDLE_FRAGMENT_SHADER);
     const aUnitPosLoc = gl.getAttribLocation(this.volumeProgram, 'aUnitPos');
-    const aVolDataLoc = gl.getAttribLocation(this.volumeProgram, 'aVolData');
+    this.aVolDataLoc = gl.getAttribLocation(this.volumeProgram, 'aVolData');
 
     this.volFirstIndexLoc = gl.getUniformLocation(this.volumeProgram, 'uFirstIndex');
     this.volFromIndexLoc = gl.getUniformLocation(this.volumeProgram, 'uFromIndex');
@@ -542,12 +594,14 @@ export class CandleRenderer {
 
     this.volumeVbo = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.volumeVbo);
-    gl.enableVertexAttribArray(aVolDataLoc);
-    gl.vertexAttribDivisor(aVolDataLoc, 1);
+    gl.enableVertexAttribArray(this.aVolDataLoc);
+    gl.vertexAttribDivisor(this.aVolDataLoc, 1);
     gl.bindVertexArray(null);
 
     // 3. Setup Line / Area Program
     this.lineProgram = createProgram(gl, LINE_VERTEX_SHADER, CANDLE_FRAGMENT_SHADER);
+    this.aLineCurrLoc = gl.getAttribLocation(this.lineProgram, 'aCurrOHLC');
+    this.aLineNextLoc = gl.getAttribLocation(this.lineProgram, 'aNextOHLC');
     this.lineFirstIndexLoc = gl.getUniformLocation(this.lineProgram, 'uFirstIndex');
     this.lineFromIndexLoc = gl.getUniformLocation(this.lineProgram, 'uFromIndex');
     this.linePxPerBarLoc = gl.getUniformLocation(this.lineProgram, 'uPxPerBar');
@@ -564,6 +618,9 @@ export class CandleRenderer {
 
     // 4. Setup Indicator Program
     this.indicatorProgram = createProgram(gl, INDICATOR_VERTEX_SHADER, CANDLE_FRAGMENT_SHADER);
+    this.aIndCurrLoc = gl.getAttribLocation(this.indicatorProgram, 'aCurrVal');
+    this.aIndNextLoc = gl.getAttribLocation(this.indicatorProgram, 'aNextVal');
+    this.indicatorVao = gl.createVertexArray()!;
     this.indFirstIndexLoc = gl.getUniformLocation(this.indicatorProgram, 'uFirstIndex');
     this.indFromIndexLoc = gl.getUniformLocation(this.indicatorProgram, 'uFromIndex');
     this.indPxPerBarLoc = gl.getUniformLocation(this.indicatorProgram, 'uPxPerBar');
@@ -588,27 +645,129 @@ export class CandleRenderer {
     gl.bindVertexArray(this.markerVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.markerVbo);
 
-    const aPosInfoLoc = gl.getAttribLocation(this.markerProgram, 'aPosInfo');
-    const aStackInfoLoc = gl.getAttribLocation(this.markerProgram, 'aStackInfo');
-    const aColorLoc = gl.getAttribLocation(this.markerProgram, 'aColor');
+    this.aMarkerPosInfoLoc = gl.getAttribLocation(this.markerProgram, 'aPosInfo');
+    this.aMarkerStackInfoLoc = gl.getAttribLocation(this.markerProgram, 'aStackInfo');
+    this.aMarkerColorLoc = gl.getAttribLocation(this.markerProgram, 'aColor');
 
     // Marker instance layout: 48 bytes (12 floats):
     // [0..3]: posInfo (x, yRel, dir, size)
     // [4..7]: stackInfo (stackIndex, 0, 0, 0)
     // [8..11]: color (r, g, b, a)
-    gl.enableVertexAttribArray(aPosInfoLoc);
-    gl.vertexAttribPointer(aPosInfoLoc, 4, gl.FLOAT, false, 48, 0);
-    gl.vertexAttribDivisor(aPosInfoLoc, 1);
+    gl.enableVertexAttribArray(this.aMarkerPosInfoLoc);
+    gl.vertexAttribPointer(this.aMarkerPosInfoLoc, 4, gl.FLOAT, false, 48, 0);
+    gl.vertexAttribDivisor(this.aMarkerPosInfoLoc, 1);
 
-    gl.enableVertexAttribArray(aStackInfoLoc);
-    gl.vertexAttribPointer(aStackInfoLoc, 4, gl.FLOAT, false, 48, 16);
-    gl.vertexAttribDivisor(aStackInfoLoc, 1);
+    gl.enableVertexAttribArray(this.aMarkerStackInfoLoc);
+    gl.vertexAttribPointer(this.aMarkerStackInfoLoc, 4, gl.FLOAT, false, 48, 16);
+    gl.vertexAttribDivisor(this.aMarkerStackInfoLoc, 1);
 
-    gl.enableVertexAttribArray(aColorLoc);
-    gl.vertexAttribPointer(aColorLoc, 4, gl.FLOAT, false, 48, 32);
-    gl.vertexAttribDivisor(aColorLoc, 1);
+    gl.enableVertexAttribArray(this.aMarkerColorLoc);
+    gl.vertexAttribPointer(this.aMarkerColorLoc, 4, gl.FLOAT, false, 48, 32);
+    gl.vertexAttribDivisor(this.aMarkerColorLoc, 1);
 
     gl.bindVertexArray(null);
+  }
+
+  uploadDataTo(buffers: ChartGpuBuffers, ohlcBuffer: Float32Array, count: number): void {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.instanceVbo);
+    if (count > buffers.allocatedInstanceCapacity) {
+      gl.bufferData(gl.ARRAY_BUFFER, ohlcBuffer.subarray(0, count * 4), gl.DYNAMIC_DRAW);
+      buffers.allocatedInstanceCapacity = count;
+    } else {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, ohlcBuffer.subarray(0, count * 4));
+    }
+  }
+
+  updateSubDataTo(buffers: ChartGpuBuffers, scratch4: Float32Array, index: number): void {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.instanceVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, index * 16, scratch4);
+  }
+
+  uploadVolumeDataTo(buffers: ChartGpuBuffers, volumeBuffer: Float32Array, count: number): void {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.volumeVbo);
+    if (count > buffers.allocatedVolumeCapacity) {
+      gl.bufferData(gl.ARRAY_BUFFER, volumeBuffer.subarray(0, count * 2), gl.DYNAMIC_DRAW);
+      buffers.allocatedVolumeCapacity = count;
+    } else {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, volumeBuffer.subarray(0, count * 2));
+    }
+  }
+
+  updateVolumeSubDataTo(buffers: ChartGpuBuffers, scratch2: Float32Array, index: number): void {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.volumeVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, index * 8, scratch2);
+  }
+
+  uploadIndicatorDataTo(buffers: ChartGpuBuffers, id: string, relativeF32: Float32Array): void {
+    const gl = this.gl;
+    let entry = buffers.indicatorBuffers.get(id);
+    if (!entry) {
+      const vbo = gl.createBuffer()!;
+      entry = { vbo, capacity: 0 };
+      buffers.indicatorBuffers.set(id, entry);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, entry.vbo);
+    if (relativeF32.length > entry.capacity) {
+      gl.bufferData(gl.ARRAY_BUFFER, relativeF32, gl.DYNAMIC_DRAW);
+      entry.capacity = relativeF32.length;
+    } else {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, relativeF32);
+    }
+  }
+
+  removeIndicatorDataFrom(buffers: ChartGpuBuffers, id: string): void {
+    const entry = buffers.indicatorBuffers.get(id);
+    if (entry) {
+      this.gl.deleteBuffer(entry.vbo);
+      buffers.indicatorBuffers.delete(id);
+    }
+  }
+
+  uploadMarkersDataTo(buffers: ChartGpuBuffers, instances: MarkerGpuInstance[]): void {
+    const gl = this.gl;
+    buffers.markerCount = instances.length;
+    if (instances.length === 0) return;
+
+    const data = new Float32Array(instances.length * 12);
+    for (let i = 0; i < instances.length; i++) {
+      const m = instances[i];
+      const off = i * 12;
+      data[off] = m.x;
+      data[off + 1] = m.yRel;
+      data[off + 2] = m.dir;
+      data[off + 3] = m.size;
+      data[off + 4] = m.stackIndex;
+      data[off + 5] = 0;
+      data[off + 6] = 0;
+      data[off + 7] = 0;
+      data[off + 8] = m.color[0];
+      data[off + 9] = m.color[1];
+      data[off + 10] = m.color[2];
+      data[off + 11] = m.color[3];
+    }
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.markerVbo);
+    if (instances.length > buffers.markerCapacity) {
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      buffers.markerCapacity = instances.length;
+    } else {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    }
+  }
+
+  renderWithBuffers(buffers: ChartGpuBuffers, params: CandleRenderParams): void {
+    this.renderInternal(
+      buffers.instanceVbo,
+      buffers.volumeVbo,
+      buffers.indicatorBuffers,
+      buffers.markerVbo,
+      buffers.markerCount,
+      params
+    );
   }
 
   uploadData(ohlcBuffer: Float32Array, count: number): void {
@@ -707,6 +866,24 @@ export class CandleRenderer {
   }
 
   render(params: CandleRenderParams): void {
+    this.renderInternal(
+      this.instanceVbo,
+      this.volumeVbo,
+      this.indicatorBuffers,
+      this.markerVbo,
+      this.markerCount,
+      params
+    );
+  }
+
+  private renderInternal(
+    instanceVbo: WebGLBuffer,
+    volumeVbo: WebGLBuffer,
+    indicatorBuffers: Map<string, { vbo: WebGLBuffer; capacity: number }>,
+    markerVbo: WebGLBuffer,
+    markerCount: number,
+    params: CandleRenderParams
+  ): void {
     const {
       fromIndex,
       barsVisible,
@@ -768,9 +945,8 @@ export class CandleRenderer {
       gl.uniform4fv(this.volDownColorLoc, volumeDownColor);
 
       const byteOffset = firstVisible * 8; // 2 floats per bar
-      const aVolDataLoc = gl.getAttribLocation(this.volumeProgram, 'aVolData');
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.volumeVbo);
-      gl.vertexAttribPointer(aVolDataLoc, 2, gl.FLOAT, false, 8, byteOffset);
+      gl.bindBuffer(gl.ARRAY_BUFFER, volumeVbo);
+      gl.vertexAttribPointer(this.aVolDataLoc, 2, gl.FLOAT, false, 8, byteOffset);
 
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, instanceCount);
       gl.bindVertexArray(null);
@@ -795,7 +971,7 @@ export class CandleRenderer {
       gl.uniform1f(this.uDprLoc, dpr);
 
       const byteOffset = firstVisible * 16;
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instanceVbo);
       gl.vertexAttribPointer(this.aOHLCLoc, 4, gl.FLOAT, false, 16, byteOffset);
 
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 12, instanceCount);
@@ -805,9 +981,6 @@ export class CandleRenderer {
       if (segCount > 0) {
         gl.useProgram(this.lineProgram);
         gl.bindVertexArray(this.lineVao);
-
-        const aCurrLoc = gl.getAttribLocation(this.lineProgram, 'aCurrOHLC');
-        const aNextLoc = gl.getAttribLocation(this.lineProgram, 'aNextOHLC');
 
         gl.uniform1f(this.lineFirstIndexLoc, firstVisible);
         gl.uniform1f(this.lineFromIndexLoc, fromIndex);
@@ -829,14 +1002,14 @@ export class CandleRenderer {
           gl.uniform4fv(this.lineBottomColorLoc, [0, 0, 0, 0]);
         }
 
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
-        gl.enableVertexAttribArray(aCurrLoc);
-        gl.vertexAttribPointer(aCurrLoc, 4, gl.FLOAT, false, 16, firstVisible * 16);
-        gl.vertexAttribDivisor(aCurrLoc, 1);
+        gl.bindBuffer(gl.ARRAY_BUFFER, instanceVbo);
+        gl.enableVertexAttribArray(this.aLineCurrLoc);
+        gl.vertexAttribPointer(this.aLineCurrLoc, 4, gl.FLOAT, false, 16, firstVisible * 16);
+        gl.vertexAttribDivisor(this.aLineCurrLoc, 1);
 
-        gl.enableVertexAttribArray(aNextLoc);
-        gl.vertexAttribPointer(aNextLoc, 4, gl.FLOAT, false, 16, (firstVisible + 1) * 16);
-        gl.vertexAttribDivisor(aNextLoc, 1);
+        gl.enableVertexAttribArray(this.aLineNextLoc);
+        gl.vertexAttribPointer(this.aLineNextLoc, 4, gl.FLOAT, false, 16, (firstVisible + 1) * 16);
+        gl.vertexAttribDivisor(this.aLineNextLoc, 1);
 
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, segCount);
         gl.bindVertexArray(null);
@@ -850,8 +1023,7 @@ export class CandleRenderer {
       const segCount = instanceCount > 1 ? instanceCount - 1 : 0;
       if (segCount > 0) {
         gl.useProgram(this.indicatorProgram);
-        const aCurrLoc = gl.getAttribLocation(this.indicatorProgram, 'aCurrVal');
-        const aNextLoc = gl.getAttribLocation(this.indicatorProgram, 'aNextVal');
+        gl.bindVertexArray(this.indicatorVao);
 
         gl.uniform1f(this.indFirstIndexLoc, firstVisible);
         gl.uniform1f(this.indFromIndexLoc, fromIndex);
@@ -863,30 +1035,31 @@ export class CandleRenderer {
 
         for (const ind of indicators) {
           if (ind.visible === false) continue;
-          const entry = this.indicatorBuffers.get(ind.id);
+          const entry = indicatorBuffers.get(ind.id);
           if (!entry || entry.capacity < totalBars) continue;
 
           gl.uniform1f(this.indLineWidthLoc, ind.lineWidth ?? 1.5);
           gl.uniform4fv(this.indColorLoc, ind.color);
 
           gl.bindBuffer(gl.ARRAY_BUFFER, entry.vbo);
-          gl.enableVertexAttribArray(aCurrLoc);
-          gl.vertexAttribPointer(aCurrLoc, 1, gl.FLOAT, false, 4, firstVisible * 4);
-          gl.vertexAttribDivisor(aCurrLoc, 1);
+          gl.enableVertexAttribArray(this.aIndCurrLoc);
+          gl.vertexAttribPointer(this.aIndCurrLoc, 1, gl.FLOAT, false, 4, firstVisible * 4);
+          gl.vertexAttribDivisor(this.aIndCurrLoc, 1);
 
-          gl.enableVertexAttribArray(aNextLoc);
-          gl.vertexAttribPointer(aNextLoc, 1, gl.FLOAT, false, 4, (firstVisible + 1) * 4);
-          gl.vertexAttribDivisor(aNextLoc, 1);
+          gl.enableVertexAttribArray(this.aIndNextLoc);
+          gl.vertexAttribPointer(this.aIndNextLoc, 1, gl.FLOAT, false, 4, (firstVisible + 1) * 4);
+          gl.vertexAttribDivisor(this.aIndNextLoc, 1);
 
           gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, segCount);
         }
+        gl.bindVertexArray(null);
       }
     }
 
     // -----------------------------------------------------------------------
     // D. Signal Markers Pass
     // -----------------------------------------------------------------------
-    if (showMarkers && this.markerCount > 0) {
+    if (showMarkers && markerCount > 0) {
       gl.useProgram(this.markerProgram);
       gl.bindVertexArray(this.markerVao);
 
@@ -897,7 +1070,12 @@ export class CandleRenderer {
       gl.uniform1f(this.mrkYOffsetLoc, yOffset);
       gl.uniform1f(this.mrkDprLoc, dpr);
 
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, this.markerCount);
+      gl.bindBuffer(gl.ARRAY_BUFFER, markerVbo);
+      gl.vertexAttribPointer(this.aMarkerPosInfoLoc, 4, gl.FLOAT, false, 48, 0);
+      gl.vertexAttribPointer(this.aMarkerStackInfoLoc, 4, gl.FLOAT, false, 48, 16);
+      gl.vertexAttribPointer(this.aMarkerColorLoc, 4, gl.FLOAT, false, 48, 32);
+
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, markerCount);
       gl.bindVertexArray(null);
     }
   }
@@ -935,6 +1113,7 @@ export class CandleRenderer {
       gl.deleteBuffer(entry.vbo);
     }
     this.indicatorBuffers.clear();
+    gl.deleteVertexArray(this.indicatorVao);
     gl.deleteProgram(this.indicatorProgram);
 
     gl.deleteBuffer(this.markerVbo);

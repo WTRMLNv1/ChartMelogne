@@ -24,7 +24,12 @@ const RUNS = process.argv.includes('--runs')
   : 5;
 
 const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const OUT_PATH = path.resolve(__dirname, '../results/small-charts-web.json');
+const OUT_PATH = process.argv.includes('--out')
+  ? path.resolve(process.argv[process.argv.indexOf('--out') + 1])
+  : path.resolve(__dirname, '../results/small-charts-web.json');
+const EXTRA_QUERY = process.argv.includes('--query')
+  ? '&' + process.argv[process.argv.indexOf('--query') + 1]
+  : '';
 
 function startServer() {
   return new Promise((resolve) => {
@@ -159,7 +164,7 @@ function runOnce(port, count, runIdx) {
           JSON.stringify({
             id: 3,
             method: 'Page.navigate',
-            params: { url: `http://127.0.0.1:${port}/small-charts.html?count=${count}&bench=1` },
+            params: { url: `http://127.0.0.1:${port}/small-charts.html?count=${count}&bench=1${EXTRA_QUERY}` },
           })
         );
       };

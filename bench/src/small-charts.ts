@@ -313,29 +313,33 @@ async function run() {
     webgl2Lost: 0,
     canvas2d: 0,
   };
-  const ctxByChart = new Map<number, TrackedContext>();
-  for (const e of trackedContexts) ctxByChart.set(e.chartIndex, e);
+  let lineIdx = 0;
   for (const ck of chartKinds) {
     if (ck.kind === 'bar') {
       rendererSummary.canvas2d++;
     } else {
-      const e = ctxByChart.get(ck.index);
-      let isLost = !e || e.lost;
-      if (e) {
-        try {
-          isLost = isLost || e.gl.isContextLost();
-        } catch {
-          isLost = true;
-        }
+      const ch = lineCharts[lineIdx++] as Chart & {
+        getRendererKind?: () => 'shared-webgl2' | 'canvas2d';
+        isContextLost?: () => boolean;
+      };
+      const kind = ch.getRendererKind ? ch.getRendererKind() : 'shared-webgl2';
+      if (kind === 'canvas2d') {
+        rendererSummary.canvas2d++;
+      } else if (ch.isContextLost?.()) {
+        rendererSummary.webgl2Lost++;
+      } else {
+        rendererSummary.webgl2Live++;
       }
-      if (isLost) rendererSummary.webgl2Lost++;
-      else rendererSummary.webgl2Live++;
     }
   }
 
   const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
   const softwareBackend = webglRenderer !== 'none' && isSoftwareRenderer(webglRenderer);
-  const contextLossOccurred = contextsFinal.lost > 0 || contextsAfterScroll.lost > 0 || contextsAfterStartup.lost > 0;
+  const contextLossOccurred =
+    contextsFinal.lost > 0 ||
+    contextsAfterScroll.lost > 0 ||
+    contextsAfterStartup.lost > 0 ||
+    rendererSummary.webgl2Lost > 0;
 
   const result = {
     runtime: 'web-edge-headless',
@@ -370,7 +374,7 @@ async function run() {
     comparableNote: softwareBackend
       ? `INVALID: software renderer detected (${webglRenderer})`
       : contextLossOccurred
-        ? `NOT COMPARABLE: ${contextsFinal.lost}/${contextsFinal.totalCreated} WebGL2 contexts lost`
+        ? `NOT COMPARABLE: ${rendererSummary.webgl2Lost}/${lineCharts.length} line charts lost WebGL2 context`
         : 'OK',
   };
 
