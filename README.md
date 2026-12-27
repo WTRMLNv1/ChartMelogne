@@ -8,7 +8,7 @@
 450,000 candles at 60 fps on integrated graphics, using about 20 MB.
 
 [![Get it on crates.io](.github/assets/btn-crates.svg)](https://crates.io/crates/chartmelogne-slint)
-[![Get the npm package](.github/assets/btn-npm.svg)](https://github.com/WTRMLNv1/ChartMelogne/pkgs/npm/chartmln)
+[![Get the npm package](.github/assets/btn-npm.svg)](https://www.npmjs.com/package/@wtrmlnv1/chartmln)
 [![Download for Windows](.github/assets/btn-windows.svg)](https://github.com/WTRMLNv1/ChartMelogne/releases/latest)
 
 | | Web | Native |
@@ -38,18 +38,20 @@ Signed bar charts now handle **more bars than pixels**:
 
 ### Web
 
-The package is hosted on **GitHub Packages**, which needs a token even for public packages. Create a [classic token](https://github.com/settings/tokens) with `read:packages`, then add this to your `.npmrc`:
+Install from **[npmjs.com](https://www.npmjs.com/package/@wtrmlnv1/chartmln)** (no token required):
+
+```bash
+npm install @wtrmlnv1/chartmln
+```
+
+Also available on **[GitHub Packages](https://github.com/WTRMLNv1/ChartMelogne/pkgs/npm/chartmln)**, which requires a [classic token](https://github.com/settings/tokens) with `read:packages` in your `.npmrc`:
 
 ```ini
 @wtrmlnv1:registry=https://npm.pkg.github.com
 //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
 ```
 
-Set `GITHUB_TOKEN` in your environment (don't commit the token itself), then:
-
-```bash
-npm install @wtrmlnv1/chartmln
-```
+Set `GITHUB_TOKEN` in your environment (don't commit the token itself), then run `npm install @wtrmlnv1/chartmln`.
 
 ```typescript
 import { createChart, darkTheme, generateSyntheticCandles } from '@wtrmlnv1/chartmln';
