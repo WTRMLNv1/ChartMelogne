@@ -17,22 +17,40 @@
 | **Built with** | TypeScript, WebGL2, Canvas2D | Rust, `wgpu 30`, Slint 1.18 |
 | **Dependencies** | None at runtime | Cargo crates |
 
-## New in 1.4
+## What's New in 1.5.0
 
-Signed bar charts now handle **more bars than pixels**:
+Version 1.5.0 makes multi-chart applications more efficient and reliable:
 
-- **MinMax** (default): one column per pixel, so spikes never disappear.
-- **Aggregate**: groups bars by `Sum`, `Mean` or `Last`, with tooltips showing the range.
+- **Web shares one WebGL2 context** across live charts, avoiding browser context
+  limits and supporting context-loss recovery. `renderer: 'canvas2d'` is also
+  available for line charts; the default `auto` mode uses shared WebGL2.
+- **Rust renderers can share GPU resources** through `SharedChartResources` and
+  `SharedBarResources`, reducing duplicate pipelines and buffers while keeping
+  the existing renderer constructors available.
+- **Large chart grids render more efficiently.** In the 200-chart benchmark,
+  Rust's scroll-render p99 improved from `268.05 ms` to `6.81 ms`; the web
+  benchmark creates one live WebGL2 context instead of losing 84 of 100.
+
+Signed bar charts, added in 1.3 and enhanced in 1.4, also support MinMax and
+aggregate overflow handling when there are more bars than pixels.
 
 ## Features
 
-- **Charts:** candlestick, line, area and volume, switchable at runtime
-- **Signed bars:** PnL and returns, with hover tooltips, padding and distinct zero/missing values
-- **Indicators:** plot your own SMA, EMA or custom series
-- **Markers:** stacked buy/sell signals, mapped by index or timestamp. Rust adds tooltips, hover and click events
-- **Navigation:** pan, zoom, auto/manual Y scale, snapping crosshair and OHLCV readout
-- **Time axis:** Indian, US and 24/7 sessions
-- **CLI:** CSV, binary, TOML and live NDJSON input. Rust can also save headless PNGs
+- **Charts:** candlestick, line and area charts with volume; chart type and display
+  options can be changed at runtime
+- **Rendering:** layered axes and overlays with shared WebGL2 on the web, plus
+  `wgpu 30` rendering for native Rust applications
+- **Signed bars:** PnL and return charts with configurable padding, hover
+  tooltips, zero/missing distinction, and MinMax or Sum/Mean/Last overflow buckets
+- **Indicators:** host-calculated SMA, EMA or custom series
+- **Markers:** stacked buy/sell signals mapped by index or timestamp; Rust also
+  supports marker tooltips and hover/click events
+- **Navigation:** pan, zoom, auto/manual Y scale, snapping crosshair, visible-range
+  controls and OHLCV readout
+- **Time axis:** configurable UTC offset and Indian, US and 24/7 sessions
+- **Data and CLI:** CSV, CMLN binary, TOML manifests and live NDJSON input; Rust
+  can also save headless PNG screenshots
+- **Embedding:** Slint chart and signed-bar widgets, including multi-panel layouts
 
 ## Quick start
 
@@ -117,6 +135,9 @@ chartmelogne chart.toml
 | Auto-Y query | 1.3 µs | 1.0 µs | < 500 µs |
 | Memory | 19.36 MB | 20.49 MB | < 60 MB |
 | Full zoom-out pan/zoom | 60 fps | 58–60 fps | 60 fps |
+
+For the 1.5.0 multi-chart grid results and methodology, see
+[Small Charts Grid Benchmark](docs/benchmarks-small-charts.md).
 
 ## Docs
 
